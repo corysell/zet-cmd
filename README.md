@@ -1,19 +1,19 @@
-# zet — Terminal Zettelkasten
+# zet - Terminal Zettelkasten
 
 A cross-platform (Windows, macOS, Linux) terminal-first zettelkasten tool with
 fleet/permanent note types, full-text search, and git auto-commit.
 
 ## Features
 
-- **Fleet notes** — raw captures, your inbox of unprocessed thoughts
-- **Permanent notes** — refined, atomic, finished notes
-- **Backlog** — view all fleet notes at a glance (`zet backlog`)
-- **Todo** — tag notes with `#todo`, surface them with `zet todo`
-- **Quick capture** — `zet quick "thought"` with no editor, pure speed
-- **Wikilinks** — link notes with `[[slug]]` syntax; navigate with `links` and `backlinks`
-- **SQLite FTS5** — full-text search with Porter stemming across all notes
-- **Git auto-commit** — every write commits to the backing git repo
-- **Pure Go** — no CGO, no C compiler needed; `go build` works everywhere
+- **Fleet notes** - raw captures, your inbox of unprocessed thoughts
+- **Permanent notes** - refined, atomic, finished notes
+- **Backlog** - view all fleet notes at a glance (`zet backlog`)
+- **Todo** - an interactive structured todo list (`zet todo`); tag notes with `#todo` and surface them with `zet todo notes`
+- **Quick capture** - `zet quick "thought"` with no editor, pure speed
+- **Wikilinks** - link notes with `[[slug]]` syntax; navigate with `links` and `backlinks`
+- **SQLite FTS5** - full-text search with Porter stemming across all notes
+- **Git auto-commit** - every write commits to the backing git repo
+- **Pure Go** - no CGO, no C compiler needed; `go build` works everywhere
 
 ## Installation
 
@@ -47,11 +47,12 @@ git -C "$ZET_PATH" remote add origin <your-private-github-repo>
 
 ## Usage
 
-```
+```sh
 zet new "Check Point cert renewal causes OSPF drop"   # create + open in editor
 zet q "Look into NetBrain pricing tomorrow"           # quick capture, no editor
 zet backlog                                           # see all fleet notes
-zet todo                                              # see all #todo notes
+zet todo                                              # open interactive todo list
+zet todo notes                                        # list all notes tagged #todo
 zet search "OSPF"                                     # full-text search
 zet history                                           # 50 most recently opened
 zet last                                              # open most recent note
@@ -67,11 +68,12 @@ zet sync                                              # rebuild index from disk
 ## Commands
 
 | Command | Aliases | Description |
-|---|---|---|
+| --- | --- | --- |
 | `new <title>` | | Create a fleet note and open in editor |
 | `quick <thought>` | `q` | Capture instantly, no editor |
 | `backlog` | `bl` | List all fleet notes |
-| `todo` | `t` | List all notes tagged `#todo` |
+| `todo` | `t` | Open the interactive todo list (`todo.md` in editor) |
+| `todo notes` | | List all notes tagged `#todo` |
 | `permanent <path>` | `perm`, `p` | Promote fleet note to permanent |
 | `fleet [path]` | `f` | Move permanent note back to fleet |
 | `open <path>` | `o` | Open a note in editor |
@@ -84,14 +86,14 @@ zet sync                                              # rebuild index from disk
 | `sync` | | Rebuild index from disk |
 | `links [path]` | `ln` | List notes this note links to via `[[wikilinks]]` |
 | `backlinks [path]` | `blk` | List notes that link to this note |
-| `merge [src] [dst]` | `mg` | Merge two notes — `:wq` commits, `:q!` cancels |
+| `merge [src] [dst]` | `mg` | Merge two notes - `:wq` commits, `:q!` cancels |
 | `brokenlinks` | | Find notes with dead wikilinks |
 | `info` | | Show config paths |
 
 ## Acknowledgements
 
-Forked from [Odas0R/zet-cmd](https://github.com/Odas0R/zet-cmd) — thank you for the foundation.
+Forked from [Odas0R/zet-cmd](https://github.com/Odas0R/zet-cmd) - thank you for the foundation.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT - see [LICENSE](LICENSE).
