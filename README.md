@@ -1,0 +1,97 @@
+# zet — Terminal Zettelkasten
+
+A cross-platform (Windows, macOS, Linux) terminal-first zettelkasten tool with
+fleet/permanent note types, full-text search, and git auto-commit.
+
+## Features
+
+- **Fleet notes** — raw captures, your inbox of unprocessed thoughts
+- **Permanent notes** — refined, atomic, finished notes
+- **Backlog** — view all fleet notes at a glance (`zet backlog`)
+- **Todo** — tag notes with `#todo`, surface them with `zet todo`
+- **Quick capture** — `zet quick "thought"` with no editor, pure speed
+- **Wikilinks** — link notes with `[[slug]]` syntax; navigate with `links` and `backlinks`
+- **SQLite FTS5** — full-text search with Porter stemming across all notes
+- **Git auto-commit** — every write commits to the backing git repo
+- **Pure Go** — no CGO, no C compiler needed; `go build` works everywhere
+
+## Installation
+
+```sh
+git clone https://github.com/corysell/zet
+cd zet
+go build -o zet ./cmd/zet        # Linux/macOS
+go build -o zet.exe ./cmd/zet    # Windows
+```
+
+## Configuration
+
+Set `ZET_PATH` to your notes directory. If unset, defaults to `~/zet`.
+
+```sh
+# Linux/macOS (~/.zshrc or ~/.bashrc)
+export ZET_PATH="$HOME/notes"
+export EDITOR="nvim"
+
+# Windows (PowerShell profile)
+$env:ZET_PATH = "C:\Users\You\notes"
+$env:EDITOR = "nvim"
+```
+
+Initialize a git repo in your notes folder for auto-commit:
+
+```sh
+git -C "$ZET_PATH" init
+git -C "$ZET_PATH" remote add origin <your-private-github-repo>
+```
+
+## Usage
+
+```
+zet new "Check Point cert renewal causes OSPF drop"   # create + open in editor
+zet q "Look into NetBrain pricing tomorrow"           # quick capture, no editor
+zet backlog                                           # see all fleet notes
+zet todo                                              # see all #todo notes
+zet search "OSPF"                                     # full-text search
+zet history                                           # 50 most recently opened
+zet last                                              # open most recent note
+zet links                                             # pick a note, show what it links to
+zet backlinks                                         # pick a note, show what links to it
+zet merge                                             # pick source + destination, merge interactively
+zet perm ~/notes/fleet/20240407141523.md              # promote to permanent
+zet fleet ~/notes/permanent/ospf-notes.md             # move back to fleet
+zet info                                              # show config paths
+zet sync                                              # rebuild index from disk
+```
+
+## Commands
+
+| Command | Aliases | Description |
+|---|---|---|
+| `new <title>` | | Create a fleet note and open in editor |
+| `quick <thought>` | `q` | Capture instantly, no editor |
+| `backlog` | `bl` | List all fleet notes |
+| `todo` | `t` | List all notes tagged `#todo` |
+| `permanent <path>` | `perm`, `p` | Promote fleet note to permanent |
+| `fleet [path]` | `f` | Move permanent note back to fleet |
+| `open <path>` | `o` | Open a note in editor |
+| `search <query>` | `s` | Full-text search |
+| `history` | `h` | 50 most recently opened notes |
+| `last` | `l` | Open most recent note |
+| `remove <path>` | `rm` | Delete note from disk and index |
+| `rename [path]` | `rn` | Rename a note and update its slug |
+| `save <path>` | | Re-index a note edited outside zet |
+| `sync` | | Rebuild index from disk |
+| `links [path]` | `ln` | List notes this note links to via `[[wikilinks]]` |
+| `backlinks [path]` | `blk` | List notes that link to this note |
+| `merge [src] [dst]` | `mg` | Merge two notes — `:wq` commits, `:q!` cancels |
+| `brokenlinks` | | Find notes with dead wikilinks |
+| `info` | | Show config paths |
+
+## Acknowledgements
+
+Forked from [Odas0R/zet-cmd](https://github.com/Odas0R/zet-cmd) — thank you for the foundation.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

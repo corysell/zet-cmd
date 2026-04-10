@@ -1,0 +1,19 @@
+# build artifacts
+/zet
+/zet.exe
+
+# go vendor directory
+vendor/
+
+# go test binaries
+*.test
+
+# SQLite database files
+*.db
+*.db-shm
+*.db-wal
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
