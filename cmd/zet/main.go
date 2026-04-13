@@ -89,6 +89,31 @@ func main() {
 				},
 			},
 			{
+				Name:        "daily",
+				Aliases:     []string{"d"},
+				Usage:       "Open today's daily note (creates it if needed)",
+				Description: "Opens a daily note for today in your editor. If today's note\n" +
+					"doesn't exist yet, creates it in fleet/ with the date as the title.\n" +
+					"Run it multiple times throughout the day to keep appending.",
+				Action: func(_ *cli.Context) error {
+					zet, created, err := Daily(zr)
+					if err != nil {
+						return fmt.Errorf("daily: %w", err)
+					}
+					if created {
+						ui.PrintSuccess(fmt.Sprintf("created %s", zet.Path))
+					}
+					if err := fs.Editor(zet.Path); err != nil {
+						return fmt.Errorf("daily: cannot open editor: %w", err)
+					}
+					if _, err := Save(zr, zet.Path); err != nil {
+						ui.PrintError(fmt.Sprintf("warning: could not index note: %v", err))
+					}
+					fs.GitCommit(cfg.Root, "zet: daily")
+					return nil
+				},
+			},
+			{
 				Name:        "backlog",
 				Aliases:     []string{"bl"},
 				Usage:       "List all fleet (unprocessed) notes",
@@ -280,6 +305,10 @@ func main() {
 					if err := fs.Editor(zet.Path); err != nil {
 						return fmt.Errorf("last: %w", err)
 					}
+					if _, err := Save(zr, zet.Path); err != nil {
+						ui.PrintError(fmt.Sprintf("warning: could not index note: %v", err))
+					}
+					fs.GitCommit(cfg.Root, "zet: edit "+zet.Path)
 					return nil
 				},
 			},
@@ -287,17 +316,26 @@ func main() {
 				Name:        "remove",
 				Aliases:     []string{"rm"},
 				Usage:       "Delete a note from disk and the index",
-				ArgsUsage:   "<path>",
-				Description: "Permanently deletes the note file and removes it from the database.\nThis cannot be undone (unless you have git history in your notes repo).",
+				ArgsUsage:   "[path]",
+				Description: "Permanently deletes the note file and removes it from the database.\nThis cannot be undone (unless you have git history in your notes repo).\n\nIf no path is given, opens fzf to pick a note interactively.",
 				Action: func(c *cli.Context) error {
-					if c.NArg() == 0 {
-						return cli.ShowCommandHelp(c, "remove")
+					path := c.Args().First()
+					if path == "" {
+						zet, err := Pick(zr, "Remove> ")
+						if err != nil {
+							return fmt.Errorf("remove: %w", err)
+						}
+						if zet == nil {
+							return nil
+						}
+						path = zet.Path
 					}
-					zet, err := Remove(zr, c.Args().First())
+					zet, err := Remove(zr, path)
 					if err != nil {
 						return fmt.Errorf("remove: %w", err)
 					}
 					ui.PrintSuccess(fmt.Sprintf("removed %s", zet.Title))
+					fs.GitCommit(cfg.Root, "zet: remove "+zet.Title)
 					return nil
 				},
 			},
@@ -315,6 +353,7 @@ func main() {
 						return fmt.Errorf("save: %w", err)
 					}
 					ui.PrintSuccess(fmt.Sprintf("indexed %s", zet.Title))
+					fs.GitCommit(cfg.Root, "zet: save "+zet.Title)
 					return nil
 				},
 			},

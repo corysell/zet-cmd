@@ -8,7 +8,7 @@ fleet/permanent note types, full-text search, and git auto-commit.
 - **Fleet notes** - raw captures, your inbox of unprocessed thoughts
 - **Permanent notes** - refined, atomic, finished notes
 - **Backlog** - view all fleet notes at a glance (`zet backlog`)
-- **Todo** - an interactive structured todo list (`zet todo`); tag notes with `#todo` and surface them with `zet todo notes`
+- **Todo** - an interactive TUI todo list built with [Charmbracelet Bubble Tea](https://github.com/charmbracelet/bubbletea) using Todo+ format (`zet todo`); tag notes with `#todo` and surface them with `zet todo notes`
 - **Quick capture** - `zet quick "thought"` with no editor, pure speed
 - **Wikilinks** - link notes with `[[slug]]` syntax; navigate with `links` and `backlinks`
 - **SQLite FTS5** - full-text search with Porter stemming across all notes
@@ -50,6 +50,7 @@ git -C "$ZET_PATH" remote add origin <your-private-github-repo>
 ```sh
 zet new "Check Point cert renewal causes OSPF drop"   # create + open in editor
 zet q "Look into NetBrain pricing tomorrow"           # quick capture, no editor
+zet daily                                             # open today's daily note
 zet backlog                                           # see all fleet notes
 zet todo                                              # open interactive todo list
 zet todo notes                                        # list all notes tagged #todo
@@ -59,6 +60,7 @@ zet last                                              # open most recent note
 zet links                                             # pick a note, show what it links to
 zet backlinks                                         # pick a note, show what links to it
 zet merge                                             # pick source + destination, merge interactively
+zet rm                                                # pick a note to delete
 zet perm ~/notes/fleet/20240407141523.md              # promote to permanent
 zet fleet ~/notes/permanent/ospf-notes.md             # move back to fleet
 zet info                                              # show config paths
@@ -71,16 +73,17 @@ zet sync                                              # rebuild index from disk
 | --- | --- | --- |
 | `new <title>` | | Create a fleet note and open in editor |
 | `quick <thought>` | `q` | Capture instantly, no editor |
+| `daily` | `d` | Open today's daily note (creates if needed) |
 | `backlog` | `bl` | List all fleet notes |
 | `todo` | `t` | Open the interactive todo list (`todo.md` in editor) |
 | `todo notes` | | List all notes tagged `#todo` |
-| `permanent <path>` | `perm`, `p` | Promote fleet note to permanent |
+| `permanent [path]` | `perm`, `p` | Promote fleet note to permanent |
 | `fleet [path]` | `f` | Move permanent note back to fleet |
 | `open <path>` | `o` | Open a note in editor |
-| `search <query>` | `s` | Full-text search |
+| `search [query]` | `s` | Full-text search |
 | `history` | `h` | 50 most recently opened notes |
 | `last` | `l` | Open most recent note |
-| `remove <path>` | `rm` | Delete note from disk and index |
+| `remove [path]` | `rm` | Pick or specify a note to delete |
 | `rename [path]` | `rn` | Rename a note and update its slug |
 | `save <path>` | | Re-index a note edited outside zet |
 | `sync` | | Rebuild index from disk |

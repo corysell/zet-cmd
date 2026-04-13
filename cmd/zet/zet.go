@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/gosimple/slug"
 	"github.com/corysell/zet/internal/config"
@@ -17,6 +18,34 @@ import (
 	"github.com/corysell/zet/internal/todo"
 	"github.com/corysell/zet/pkg/fs"
 )
+
+// Daily returns today's daily note, creating it if it doesn't exist.
+// The note lives in fleet/ as YYYYMMDD.md with the date as its title.
+func Daily(zr repository.ZettelRepository) (*model.Zettel, bool, error) {
+	cfg := zr.Config()
+	now := time.Now()
+	day := strings.ToLower(now.Format("Monday"))
+	id := now.Format("20060102") + "-" + day + "-daily"
+	path := filepath.Join(cfg.FleetRoot, id+".md")
+	title := now.Format("2006-01-02 Monday") + " Daily"
+
+	if fs.Exists(path) {
+		return &model.Zettel{Path: path}, false, nil
+	}
+
+	zet := &model.Zettel{
+		ID:    id,
+		Title: title,
+		Path:  path,
+	}
+	if err := zr.Save(context.Background(), zet); err != nil {
+		return nil, false, err
+	}
+	if err := fs.Write(zet.Path, zet.Content); err != nil {
+		return nil, false, err
+	}
+	return zet, true, nil
+}
 
 // New creates a fleet note with the given title and writes it to disk.
 func New(zr repository.ZettelRepository, title string) (*model.Zettel, error) {
