@@ -20,9 +20,10 @@ fleet/permanent note types, full-text search, and git auto-commit.
 ```sh
 git clone https://github.com/corysell/zet
 cd zet
-go build -o zet ./cmd/zet        # Linux/macOS
-go build -o zet.exe ./cmd/zet    # Windows
+go install ./cmd/zet
 ```
+
+This builds the binary and places it in `$GOPATH/bin` (usually `~/go/bin`), making `zet` available everywhere. Make sure `$GOPATH/bin` is on your `PATH`.
 
 ## Configuration
 
@@ -57,6 +58,9 @@ zet todo notes                                        # list all notes tagged #t
 zet search "OSPF"                                     # full-text search
 zet history                                           # 50 most recently opened
 zet last                                              # open most recent note
+zet open                                              # fuzzy pick from all notes
+zet open fleet                                        # fuzzy pick from fleet only
+zet open perm                                         # fuzzy pick from permanent only
 zet links                                             # pick a note, show what it links to
 zet backlinks                                         # pick a note, show what links to it
 zet merge                                             # pick source + destination, merge interactively
@@ -79,7 +83,7 @@ zet sync                                              # rebuild index from disk
 | `todo notes` | | List all notes tagged `#todo` |
 | `permanent [path]` | `perm`, `p` | Promote fleet note to permanent |
 | `fleet [path]` | `f` | Move permanent note back to fleet |
-| `open <path>` | `o` | Open a note in editor |
+| `open [fleet\|perm\|path]` | `o` | Open a note in editor; no arg = all, `fleet`/`perm` filters picker |
 | `search [query]` | `s` | Full-text search |
 | `history` | `h` | 50 most recently opened notes |
 | `last` | `l` | Open most recent note |

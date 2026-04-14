@@ -222,14 +222,36 @@ func main() {
 			{
 				Name:        "open",
 				Aliases:     []string{"o"},
-				Usage:       "Open a note by path in your editor",
-				ArgsUsage:   "<path>",
-				Description: "Opens the note at the given path in $EDITOR and re-indexes it on close.\nTip: 'zet pick' is usually easier than typing a full path.",
+				Usage:       "Open a note in your editor",
+				ArgsUsage:   "[fleet|perm|permanent|path]",
+				Description: "Opens the note at the given path in $EDITOR and re-indexes it on close.\nWith no args: fzf picker across all notes.\nWith 'fleet', 'perm', or 'permanent': fzf picker filtered to that type.",
 				Action: func(c *cli.Context) error {
-					if c.NArg() == 0 {
-						return cli.ShowCommandHelp(c, "open")
+					arg := c.Args().First()
+					var path string
+					switch arg {
+					case "", "fleet", "perm", "permanent":
+						typeFilter := map[string]string{
+							"fleet":     "fleet",
+							"perm":      "permanent",
+							"permanent": "permanent",
+						}[arg]
+						prompt := map[string]string{
+							"fleet":     "Open fleet> ",
+							"perm":      "Open permanent> ",
+							"permanent": "Open permanent> ",
+							"":          "Open> ",
+						}[arg]
+						zet, err := pickFiltered(zr, prompt, typeFilter)
+						if err != nil {
+							return fmt.Errorf("open: %w", err)
+						}
+						if zet == nil {
+							return nil
+						}
+						path = zet.Path
+					default:
+						path = arg
 					}
-					path := c.Args().First()
 					zet := &model.Zettel{Path: path}
 					if !zet.IsValid(cfg) {
 						return fmt.Errorf("open: invalid path %s", path)
