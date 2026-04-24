@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -103,29 +104,24 @@ func Merge(zr repository.ZettelRepository, sourcePath, destPath string) (bool, e
 	}
 	tmp.Close()
 
-	info, err := os.Stat(tmpPath)
+	beforeContent, err := os.ReadFile(tmpPath)
 	if err != nil {
 		return false, err
 	}
-	before := info.ModTime()
 
 	if err := fs.Editor(tmpPath); err != nil {
 		return false, err
 	}
 
-	info, err = os.Stat(tmpPath)
+	afterContent, err := os.ReadFile(tmpPath)
 	if err != nil {
 		return false, err
 	}
-	if !info.ModTime().After(before) {
+	if bytes.Equal(beforeContent, afterContent) {
 		return false, nil // user cancelled — nothing changed
 	}
 
-	newContent, err := os.ReadFile(tmpPath)
-	if err != nil {
-		return false, err
-	}
-	if err := os.WriteFile(destPath, newContent, 0644); err != nil {
+	if err := os.WriteFile(destPath, afterContent, 0644); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -236,6 +232,11 @@ func Permanent(zr repository.ZettelRepository, path string) (*model.Zettel, erro
 		return nil, err
 	}
 	oldPath := zet.Path
+	if conflict, err := zettelBySlug(zr, zet.Slug); err != nil {
+		return nil, err
+	} else if conflict != nil && conflict.ID != zet.ID {
+		return nil, fmt.Errorf("slug %q already exists at %s", zet.Slug, conflict.Path)
+	}
 	zet.Type = "permanent"
 	zet.Path = filepath.Join(zr.Config().PermanentRoot, zet.Slug+".md")
 	if fs.Exists(zet.Path) && zet.Path != oldPath {
@@ -277,9 +278,15 @@ func Rename(zr repository.ZettelRepository, path, newTitle string) (*model.Zette
 	if err := zr.Get(context.Background(), zet); err != nil {
 		return nil, err
 	}
+	old := *zet
 
 	newSlug := slug.Make(newTitle)
 	oldPath := zet.Path
+	if conflict, err := zettelBySlug(zr, newSlug); err != nil {
+		return nil, err
+	} else if conflict != nil && conflict.ID != zet.ID {
+		return nil, fmt.Errorf("slug %q already exists at %s", newSlug, conflict.Path)
+	}
 
 	// Replace the title line, preserve the rest of the content.
 	lines := strings.SplitN(zet.Content, "\n", 2)
@@ -297,13 +304,16 @@ func Rename(zr repository.ZettelRepository, path, newTitle string) (*model.Zette
 		}
 	}
 
-	if err := os.WriteFile(newPath, []byte(newContent), 0644); err != nil {
-		return nil, err
-	}
 	if newPath != oldPath {
-		if err := fs.Remove(oldPath); err != nil {
+		if err := fs.Move(oldPath, newPath); err != nil {
 			return nil, err
 		}
+	}
+	if err := os.WriteFile(newPath, []byte(newContent), 0644); err != nil {
+		if newPath != oldPath {
+			_ = fs.Move(newPath, oldPath)
+		}
+		return nil, err
 	}
 
 	zet.Title = newTitle
@@ -311,6 +321,11 @@ func Rename(zr repository.ZettelRepository, path, newTitle string) (*model.Zette
 	zet.Path = newPath
 	zet.Content = newContent
 	if err := zr.Save(context.Background(), zet); err != nil {
+		if newPath != oldPath {
+			_ = fs.Move(newPath, oldPath)
+		}
+		_ = os.WriteFile(old.Path, []byte(old.Content), 0644)
+		_ = zr.Save(context.Background(), &old)
 		return nil, err
 	}
 
@@ -346,6 +361,9 @@ func Save(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 		zet.ID = existing.ID
 	}
 	if err := zr.Save(context.Background(), zet); err != nil {
+		return nil, err
+	}
+	if err := zr.ClearLinksFrom(context.Background(), zet); err != nil {
 		return nil, err
 	}
 	if err := zr.InsertHistory(context.Background(), zet); err != nil {
@@ -402,6 +420,9 @@ func Sync(zr repository.ZettelRepository) error {
 	}
 
 	if err := zr.SaveBulk(context.Background(), zettels...); err != nil {
+		return err
+	}
+	if err := zr.ClearLinks(context.Background()); err != nil {
 		return err
 	}
 
@@ -571,4 +592,16 @@ func GitPush(dir string) error {
 	}
 
 	return nil
+}
+
+func zettelBySlug(zr repository.ZettelRepository, slug string) (*model.Zettel, error) {
+	z := &model.Zettel{Slug: slug}
+	err := zr.Get(context.Background(), z)
+	if err == nil {
+		return z, nil
+	}
+	if err == repository.ErrZettelNotFound {
+		return nil, nil
+	}
+	return nil, err
 }

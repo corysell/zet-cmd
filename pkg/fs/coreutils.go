@@ -135,19 +135,24 @@ func InputConfirm(prompt string) bool {
 // Open opens a path with the OS default application.
 // Uses 'open' on macOS, 'xdg-open' on Linux, 'start' on Windows.
 func Open(path string) error {
-	var opener string
 	switch runtime.GOOS {
 	case "darwin":
-		opener = "open"
+		cmd := exec.Command("open", path)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
 	case "windows":
-		opener = "start"
+		// "start" is a cmd.exe builtin, not an executable.
+		cmd := exec.Command("cmd", "/c", "start", "", path)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
 	default:
-		opener = "xdg-open"
+		cmd := exec.Command("xdg-open", path)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
 	}
-	cmd := exec.Command(opener, path)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
 }
 
 // Move renames a file from oldPath to newPath.

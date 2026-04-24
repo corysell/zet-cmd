@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/gosimple/slug"
@@ -17,11 +16,16 @@ import (
 	"github.com/corysell/zet/pkg/database"
 )
 
-var counter uint64
+var (
+	idMu     sync.Mutex
+	idSecond string
+	idSeq    uint32
+)
 
 var (
 	ErrZettelNotFound = errors.New("error: zettel not found")
 	ErrNoZettel       = errors.New("error: no zettel provided")
+	ErrAmbiguousSlug  = errors.New("error: slug matches multiple zettels")
 )
 
 // ZettelRepository defines all database operations for managing zettels,
@@ -32,6 +36,8 @@ type ZettelRepository interface {
 	SaveBulk(ctx context.Context, zettels ...*model.Zettel) error
 	Link(ctx context.Context, zettel *model.Zettel, links []*model.Zettel) error
 	LinkBulk(ctx context.Context, links ...*model.Link) error
+	ClearLinks(ctx context.Context) error
+	ClearLinksFrom(ctx context.Context, zettel *model.Zettel) error
 	Unlink(ctx context.Context, zettel *model.Zettel, links []*model.Zettel) error
 	Remove(ctx context.Context, zettel *model.Zettel) error
 	RemoveBulk(ctx context.Context, zettels ...*model.Zettel) error
@@ -65,12 +71,14 @@ func (zr *zettelRepository) Get(c context.Context, zettel *model.Zettel) error {
 	defer cancel()
 
 	var query string
+	lookupBySlug := false
 	if zettel.ID != "" {
 		query = `select * from zettel where id = :id`
 	} else if zettel.Path != "" {
 		query = `select * from zettel where path = :path`
 	} else if zettel.Slug != "" {
 		query = `select * from zettel where slug = :slug`
+		lookupBySlug = true
 	} else {
 		return ErrNoZettel
 	}
@@ -81,9 +89,15 @@ func (zr *zettelRepository) Get(c context.Context, zettel *model.Zettel) error {
 	}
 	if rows.Next() {
 		if err := rows.StructScan(zettel); err != nil {
+			_ = rows.Close()
 			return err
 		}
+		if lookupBySlug && rows.Next() {
+			_ = rows.Close()
+			return ErrAmbiguousSlug
+		}
 	} else {
+		_ = rows.Close()
 		return ErrZettelNotFound
 	}
 	if err := rows.Close(); err != nil {
@@ -123,7 +137,6 @@ func (zr *zettelRepository) Save(ctx context.Context, z *model.Zettel) error {
 	if z.Type == "" {
 		z.Type = "fleet"
 	}
-
 	query := `
 	insert into zettel (id, title, slug, content, type, path)
 	values (:id, :title, :slug, :content, :type, :path)
@@ -197,6 +210,19 @@ func (zr *zettelRepository) LinkBulk(ctx context.Context, links ...*model.Link) 
 	_, err := zr.DB.DB.NamedExecContext(ctx, `
 	insert into link (zettel_id, link_id) values (:zettel_id, :link_id)
 	on conflict (zettel_id, link_id) do nothing`, links)
+	return err
+}
+
+func (zr *zettelRepository) ClearLinks(ctx context.Context) error {
+	_, err := zr.DB.DB.ExecContext(ctx, `delete from link`)
+	return err
+}
+
+func (zr *zettelRepository) ClearLinksFrom(ctx context.Context, zettel *model.Zettel) error {
+	if zettel == nil || zettel.ID == "" {
+		return ErrNoZettel
+	}
+	_, err := zr.DB.DB.ExecContext(ctx, `delete from link where zettel_id = ?`, zettel.ID)
 	return err
 }
 
@@ -344,12 +370,19 @@ func emptyContent(title string) string {
 	return fmt.Sprintf("# %s\n\n\n\ntags:\n\n", title)
 }
 
-// isosec generates a timestamp ID like 20220605165935.
-// In test mode, appends an atomic counter to avoid same-second collisions.
+// isosec generates second-resolution IDs and appends a sequence suffix when
+// multiple notes are created in the same second.
 func isosec() string {
-	now := time.Now().UTC()
-	if os.Getenv("TEST") == "true" {
-		return fmt.Sprintf("%s%01d", now.Format("20060102150405"), atomic.AddUint64(&counter, 1)%100000)
+	nowSec := time.Now().UTC().Format("20060102150405")
+
+	idMu.Lock()
+	defer idMu.Unlock()
+
+	if nowSec != idSecond {
+		idSecond = nowSec
+		idSeq = 0
+		return nowSec
 	}
-	return now.Format("20060102150405")
+	idSeq++
+	return fmt.Sprintf("%s-%d", nowSec, idSeq)
 }

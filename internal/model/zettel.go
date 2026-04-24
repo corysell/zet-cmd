@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -27,21 +28,18 @@ type Zettel struct {
 
 // IsValid checks if the zettel exists on disk and lives under a known root.
 func (z *Zettel) IsValid(cfg *config.Config) bool {
-	if z.ID != "" {
-		fleet, _ := fs.List(cfg.FleetRoot)
-		perm, _ := fs.List(cfg.PermanentRoot)
-		for _, path := range append(fleet, perm...) {
-			if strings.Contains(path, z.ID) {
-				return true
-			}
-		}
-	}
 	if z.Path == "" {
+		if z.ID == "" {
+			return false
+		}
+		fleetPath := filepath.Join(cfg.FleetRoot, z.ID+".md")
+		permPath := filepath.Join(cfg.PermanentRoot, z.ID+".md")
+		return fs.Exists(fleetPath) || fs.Exists(permPath)
+	}
+	if !fs.Exists(z.Path) {
 		return false
 	}
-	return fs.Exists(z.Path) &&
-		(strings.HasPrefix(z.Path, cfg.FleetRoot) ||
-			strings.HasPrefix(z.Path, cfg.PermanentRoot))
+	return isPathWithin(z.Path, cfg.FleetRoot) || isPathWithin(z.Path, cfg.PermanentRoot)
 }
 
 // Read reads a zettel from disk and populates all metadata fields.
@@ -53,6 +51,9 @@ func (z *Zettel) Read(cfg *config.Config) error {
 	lines, err := fs.ReadLines(z.Path)
 	if err != nil {
 		return err
+	}
+	if len(lines) == 0 {
+		return fmt.Errorf("zettel is empty: %s", z.Path)
 	}
 
 	z.ID = z.readID()
@@ -103,11 +104,38 @@ func (z *Zettel) readID() string {
 }
 
 func (z *Zettel) readType(cfg *config.Config) string {
-	if strings.HasPrefix(z.Path, cfg.FleetRoot) {
+	if isPathWithin(z.Path, cfg.FleetRoot) {
 		return "fleet"
 	}
-	if strings.HasPrefix(z.Path, cfg.PermanentRoot) {
+	if isPathWithin(z.Path, cfg.PermanentRoot) {
 		return "permanent"
 	}
 	return ""
+}
+
+func isPathWithin(path, root string) bool {
+	absPath, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	absRoot, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		return false
+	}
+
+	// Resolve symlinks when possible.
+	if p, err := filepath.EvalSymlinks(absPath); err == nil {
+		absPath = p
+	}
+	if r, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = r
+	}
+
+	absPath = strings.TrimRight(absPath, string(os.PathSeparator))
+	absRoot = strings.TrimRight(absRoot, string(os.PathSeparator))
+	rel, err := filepath.Rel(absRoot, absPath)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)))
 }
