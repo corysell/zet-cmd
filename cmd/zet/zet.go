@@ -363,12 +363,6 @@ func Save(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 	if err := zr.Save(context.Background(), zet); err != nil {
 		return nil, err
 	}
-	if err := zr.ClearLinksFrom(context.Background(), zet); err != nil {
-		return nil, err
-	}
-	if err := zr.InsertHistory(context.Background(), zet); err != nil {
-		return nil, err
-	}
 	for _, link := range zet.Links {
 		if err := zr.Get(context.Background(), link); err != nil {
 			if err == repository.ErrZettelNotFound || err == repository.ErrNoZettel {
@@ -383,10 +377,11 @@ func Save(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 			resolvedLinks = append(resolvedLinks, link)
 		}
 	}
-	if len(resolvedLinks) > 0 {
-		if err := zr.Link(context.Background(), zet, resolvedLinks); err != nil {
-			return nil, err
-		}
+	if err := zr.ReplaceLinks(context.Background(), zet, resolvedLinks); err != nil {
+		return nil, err
+	}
+	if err := zr.InsertHistory(context.Background(), zet); err != nil {
+		return nil, err
 	}
 	return zet, nil
 }
@@ -422,9 +417,6 @@ func Sync(zr repository.ZettelRepository) error {
 	if err := zr.SaveBulk(context.Background(), zettels...); err != nil {
 		return err
 	}
-	if err := zr.ClearLinks(context.Background()); err != nil {
-		return err
-	}
 
 	for _, zet := range zettels {
 		for _, link := range zet.Links {
@@ -446,10 +438,8 @@ func Sync(zr repository.ZettelRepository) error {
 			}
 		}
 	}
-	if len(links) > 0 {
-		if err := zr.LinkBulk(context.Background(), links...); err != nil {
-			return err
-		}
+	if err := zr.RebuildLinks(context.Background(), links...); err != nil {
+		return err
 	}
 
 	dbZettels, err := zr.ListAll(context.Background())

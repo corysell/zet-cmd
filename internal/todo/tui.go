@@ -177,6 +177,25 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Always allow a clean quit, even if the parsed file currently renders no rows.
+	if msg.String() == "q" || msg.String() == "ctrl+c" {
+		m.file.Write(m.path)
+		return m, tea.Quit
+	}
+
+	// Guard against empty-state panics (m.rows[m.cursor]) for malformed/empty files.
+	if len(m.rows) == 0 {
+		switch msg.String() {
+		case "n", "p":
+			// With no projects/rows, entering add-project mode is the safest path.
+			m.mode = modeAddProject
+			m.input.Placeholder = "project name..."
+			m.input.SetValue("")
+			return m, m.input.Focus()
+		}
+		return m, nil
+	}
+
 	r := m.rows[m.cursor]
 
 	switch msg.String() {

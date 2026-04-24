@@ -26,6 +26,7 @@ var (
 	ErrZettelNotFound = errors.New("error: zettel not found")
 	ErrNoZettel       = errors.New("error: no zettel provided")
 	ErrAmbiguousSlug  = errors.New("error: slug matches multiple zettels")
+	ErrIDCollision    = errors.New("error: could not generate unique id")
 )
 
 // ZettelRepository defines all database operations for managing zettels,
@@ -36,6 +37,8 @@ type ZettelRepository interface {
 	SaveBulk(ctx context.Context, zettels ...*model.Zettel) error
 	Link(ctx context.Context, zettel *model.Zettel, links []*model.Zettel) error
 	LinkBulk(ctx context.Context, links ...*model.Link) error
+	ReplaceLinks(ctx context.Context, zettel *model.Zettel, links []*model.Zettel) error
+	RebuildLinks(ctx context.Context, links ...*model.Link) error
 	ClearLinks(ctx context.Context) error
 	ClearLinksFrom(ctx context.Context, zettel *model.Zettel) error
 	Unlink(ctx context.Context, zettel *model.Zettel, links []*model.Zettel) error
@@ -118,17 +121,14 @@ func (zr *zettelRepository) Get(c context.Context, zettel *model.Zettel) error {
 }
 
 func (zr *zettelRepository) Save(ctx context.Context, z *model.Zettel) error {
+	autoID := z.ID == ""
+	autoPath := z.Path == ""
+
 	if z.Title == "" {
 		return errors.New("title cannot be empty")
 	}
 	if z.Slug == "" {
 		z.Slug = slug.Make(z.Title)
-	}
-	if z.ID == "" {
-		z.ID = isosec()
-	}
-	if z.Path == "" {
-		z.Path = filepath.Join(zr.config.FleetRoot, z.ID+".md")
 	}
 	if z.Content == "" {
 		z.Content = emptyContent(z.Title)
@@ -137,6 +137,37 @@ func (zr *zettelRepository) Save(ctx context.Context, z *model.Zettel) error {
 	if z.Type == "" {
 		z.Type = "fleet"
 	}
+	if z.Path == "" {
+		z.Path = filepath.Join(zr.config.FleetRoot, z.ID+".md")
+	}
+
+	// New-note inserts use "on conflict do nothing" + retry so that two concurrent
+	// zet processes started in the same second cannot overwrite each other.
+	if autoID {
+		for attempts := 0; attempts < 20; attempts++ {
+			z.ID = isosec()
+			if autoPath {
+				z.Path = filepath.Join(zr.config.FleetRoot, z.ID+".md")
+			}
+
+			rows, err := zr.DB.DB.NamedQueryContext(ctx, `
+			insert into zettel (id, title, slug, content, type, path)
+			values (:id, :title, :slug, :content, :type, :path)
+			on conflict (id) do nothing
+			returning id, title, slug, content, type, path, created_at, updated_at`, z)
+			if err != nil {
+				return err
+			}
+			if rows.Next() {
+				err = rows.StructScan(z)
+				_ = rows.Close()
+				return err
+			}
+			_ = rows.Close()
+		}
+		return ErrIDCollision
+	}
+
 	query := `
 	insert into zettel (id, title, slug, content, type, path)
 	values (:id, :title, :slug, :content, :type, :path)
@@ -211,6 +242,56 @@ func (zr *zettelRepository) LinkBulk(ctx context.Context, links ...*model.Link) 
 	insert into link (zettel_id, link_id) values (:zettel_id, :link_id)
 	on conflict (zettel_id, link_id) do nothing`, links)
 	return err
+}
+
+// ReplaceLinks atomically replaces all outgoing links for a single zettel.
+// Either the delete+insert set commits together, or no link state is changed.
+func (zr *zettelRepository) ReplaceLinks(ctx context.Context, zettel *model.Zettel, links []*model.Zettel) error {
+	if zettel == nil || zettel.ID == "" {
+		return ErrNoZettel
+	}
+	tx, err := zr.DB.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `delete from link where zettel_id = ?`, zettel.ID); err != nil {
+		return err
+	}
+	if len(links) > 0 {
+		linkRows := make([]*model.Link, len(links))
+		for i, link := range links {
+			linkRows[i] = &model.Link{From: zettel.ID, To: link.ID}
+		}
+		if _, err := tx.NamedExecContext(ctx, `
+		insert into link (zettel_id, link_id) values (:zettel_id, :link_id)
+		on conflict (zettel_id, link_id) do nothing`, linkRows); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// RebuildLinks atomically replaces the entire link table.
+func (zr *zettelRepository) RebuildLinks(ctx context.Context, links ...*model.Link) error {
+	tx, err := zr.DB.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `delete from link`); err != nil {
+		return err
+	}
+	if len(links) > 0 {
+		if _, err := tx.NamedExecContext(ctx, `
+		insert into link (zettel_id, link_id) values (:zettel_id, :link_id)
+		on conflict (zettel_id, link_id) do nothing`, links); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (zr *zettelRepository) ClearLinks(ctx context.Context) error {
