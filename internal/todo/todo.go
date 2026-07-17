@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/corysell/zet/pkg/fs"
 )
 
 // State represents a todo item's completion status.
@@ -125,7 +127,7 @@ func (f *File) Write(path string) error {
 			sb.WriteString("\t" + item.format() + "\n")
 		}
 	}
-	return os.WriteFile(path, []byte(sb.String()), 0644)
+	return os.WriteFile(path, []byte(sb.String()), fs.DefaultPerms)
 }
 
 func (item *Item) format() string {

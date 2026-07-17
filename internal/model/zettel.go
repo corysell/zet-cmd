@@ -4,12 +4,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/gosimple/slug"
 	"github.com/corysell/zet/internal/config"
 	"github.com/corysell/zet/pkg/fs"
 )
+
+// MetaTimeLayout is the human-readable timestamp format used by the
+// created:/modified: metadata lines in note files.
+const MetaTimeLayout = "2006-01-02 15:04"
 
 // Zettel represents a single note with its metadata, content, and wikilinks.
 type Zettel struct {
@@ -63,6 +69,18 @@ func (z *Zettel) Read(cfg *config.Config) error {
 	z.Lines = lines
 	z.Type = z.readType(cfg)
 
+	// The created: metadata line is the durable source of the creation date —
+	// permanent notes lose the timestamp from their filename, so without this
+	// a rebuilt index would reset created_at.
+	for _, line := range lines {
+		if v, ok := strings.CutPrefix(line, "created: "); ok {
+			if t, err := time.ParseInLocation(MetaTimeLayout, strings.TrimSpace(v), time.Local); err == nil {
+				z.CreatedAt = Time{T: t}
+			}
+			break
+		}
+	}
+
 	var links []*Zettel
 	seen := make(map[string]bool)
 	for _, line := range lines {
@@ -81,6 +99,44 @@ func (z *Zettel) Read(cfg *config.Config) error {
 	z.Links = links
 
 	return nil
+}
+
+// StampMetadata returns content with its modified: line set to modified,
+// ensuring a created: line exists (using created when missing). The metadata
+// block lives directly above tags:; when no tags: line exists either, it is
+// appended at the end. Only the first occurrence of each line is treated as
+// metadata.
+func StampMetadata(content string, created, modified time.Time) string {
+	lines := strings.Split(content, "\n")
+	createdIdx, modifiedIdx, tagsIdx := -1, -1, -1
+	for i, l := range lines {
+		switch {
+		case createdIdx == -1 && strings.HasPrefix(l, "created: "):
+			createdIdx = i
+		case modifiedIdx == -1 && strings.HasPrefix(l, "modified: "):
+			modifiedIdx = i
+		case tagsIdx == -1 && strings.HasPrefix(l, "tags:"):
+			tagsIdx = i
+		}
+	}
+
+	createdLine := "created: " + created.Format(MetaTimeLayout)
+	modifiedLine := "modified: " + modified.Format(MetaTimeLayout)
+
+	switch {
+	case modifiedIdx != -1 && createdIdx != -1:
+		lines[modifiedIdx] = modifiedLine
+	case modifiedIdx != -1:
+		lines[modifiedIdx] = modifiedLine
+		lines = slices.Insert(lines, modifiedIdx, createdLine)
+	case createdIdx != -1:
+		lines = slices.Insert(lines, createdIdx+1, modifiedLine)
+	case tagsIdx != -1:
+		lines = slices.Insert(lines, tagsIdx, createdLine, modifiedLine)
+	default:
+		lines = append(lines, "", createdLine, modifiedLine)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Write persists the zettel's content to disk.

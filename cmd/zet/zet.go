@@ -73,10 +73,10 @@ func Quick(zr repository.ZettelRepository, title string) (*model.Zettel, error) 
 }
 
 // Merge opens a temporary file containing the destination note with the source
-// note's content appended below a separator. If the user saves and closes the
-// editor (:wq), the destination file is overwritten and the source is deleted.
-// If the user quits without saving (:q!), both files are left untouched.
-// Returns true if the merge was committed, false if it was cancelled.
+// note's content appended below a separator. If the user saves the file
+// (:wq — even with no further edits), the destination is overwritten and the
+// source is deleted. If the user quits without saving (:q!), both files are
+// left untouched. Returns true if the merge was committed, false if cancelled.
 func Merge(zr repository.ZettelRepository, sourcePath, destPath string) (bool, error) {
 	source := &model.Zettel{Path: sourcePath}
 	if err := zr.Get(context.Background(), source); err != nil {
@@ -108,6 +108,10 @@ func Merge(zr repository.ZettelRepository, sourcePath, destPath string) (bool, e
 	if err != nil {
 		return false, err
 	}
+	beforeStat, err := os.Stat(tmpPath)
+	if err != nil {
+		return false, err
+	}
 
 	if err := fs.Editor(tmpPath); err != nil {
 		return false, err
@@ -117,11 +121,17 @@ func Merge(zr repository.ZettelRepository, sourcePath, destPath string) (bool, e
 	if err != nil {
 		return false, err
 	}
-	if bytes.Equal(beforeContent, afterContent) {
-		return false, nil // user cancelled — nothing changed
+	afterStat, err := os.Stat(tmpPath)
+	if err != nil {
+		return false, err
+	}
+	// :wq rewrites the file even without edits (fresh mtime); :q! leaves it
+	// untouched. Content comparison covers filesystems with coarse timestamps.
+	if afterStat.ModTime().Equal(beforeStat.ModTime()) && bytes.Equal(beforeContent, afterContent) {
+		return false, nil // user quit without saving
 	}
 
-	if err := os.WriteFile(destPath, afterContent, 0644); err != nil {
+	if err := os.WriteFile(destPath, afterContent, fs.DefaultPerms); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -294,6 +304,11 @@ func Rename(zr repository.ZettelRepository, path, newTitle string) (*model.Zette
 	if len(lines) > 1 {
 		newContent += "\n" + lines[1]
 	}
+	createdT := zet.CreatedAt.T
+	if createdT.IsZero() {
+		createdT = time.Now()
+	}
+	newContent = model.StampMetadata(newContent, createdT.Local(), time.Now())
 
 	// For permanent notes the filename IS the slug — rename it.
 	newPath := oldPath
@@ -309,7 +324,7 @@ func Rename(zr repository.ZettelRepository, path, newTitle string) (*model.Zette
 			return nil, err
 		}
 	}
-	if err := os.WriteFile(newPath, []byte(newContent), 0644); err != nil {
+	if err := os.WriteFile(newPath, []byte(newContent), fs.DefaultPerms); err != nil {
 		if newPath != oldPath {
 			_ = fs.Move(newPath, oldPath)
 		}
@@ -324,7 +339,7 @@ func Rename(zr repository.ZettelRepository, path, newTitle string) (*model.Zette
 		if newPath != oldPath {
 			_ = fs.Move(newPath, oldPath)
 		}
-		_ = os.WriteFile(old.Path, []byte(old.Content), 0644)
+		_ = os.WriteFile(old.Path, []byte(old.Content), fs.DefaultPerms)
 		_ = zr.Save(context.Background(), &old)
 		return nil, err
 	}
@@ -347,7 +362,9 @@ func InsertHistory(zr repository.ZettelRepository, zet *model.Zettel) error {
 }
 
 // Save reads a note from disk, indexes it in the database, records it in
-// history, and resolves any [[wikilinks]] it contains.
+// history, and resolves any [[wikilinks]] it contains. When the content
+// changed since the last index, the note's modified: metadata line is stamped
+// (and a created: line backfilled if missing) before writing back to disk.
 func Save(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 	zet := &model.Zettel{Path: path}
 	if err := zet.Read(zr.Config()); err != nil {
@@ -357,8 +374,30 @@ func Save(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 	// creating a duplicate when a file was renamed to a slug-based name (e.g.
 	// after permanent/fleet promotion) — readID() would otherwise derive the
 	// slug as the ID instead of the original timestamp.
+	changed := true
+	created := zet.CreatedAt.T // from the created: line, when present
 	if existing := (&model.Zettel{Path: path}); zr.Get(context.Background(), existing) == nil {
 		zet.ID = existing.ID
+		changed = zet.Content != existing.Content
+		if created.IsZero() {
+			created = existing.CreatedAt.T
+		}
+	}
+	if created.IsZero() {
+		created = createdFromID(zet.ID)
+	}
+	if created.IsZero() {
+		created = time.Now()
+	}
+	if changed {
+		zet.Content = model.StampMetadata(zet.Content, created.Local(), time.Now())
+		zet.Lines = strings.Split(zet.Content, "\n")
+		if err := fs.Write(zet.Path, zet.Content); err != nil {
+			return nil, err
+		}
+		if zet.CreatedAt.T.IsZero() {
+			zet.CreatedAt = model.Time{T: created}
+		}
 	}
 	if err := zr.Save(context.Background(), zet); err != nil {
 		return nil, err
@@ -544,8 +583,14 @@ func pickFiltered(zr repository.ZettelRepository, prompt, typeFilter string) (*m
 
 	out, err := cmd.Output()
 	if err != nil {
-		// exit code 130 = user cancelled with Esc/Ctrl-C — not an error
-		return nil, nil
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			switch ee.ExitCode() {
+			case 130, 1: // 130 = cancelled with Esc/Ctrl-C, 1 = no match — not errors
+				return nil, nil
+			}
+		}
+		return nil, fmt.Errorf("fzf: %w", err)
 	}
 
 	parts := strings.SplitN(strings.TrimSpace(string(out)), "\t", 3)
@@ -582,6 +627,38 @@ func GitPush(dir string) error {
 	}
 
 	return nil
+}
+
+// createdFromID recovers a creation time from timestamp-based note IDs:
+// 20060102150405, 20060102150405-N, or 20060102-monday-daily. IDs are
+// generated in UTC (see isosec). Returns the zero time when the ID has no
+// timestamp (e.g. slug-based IDs from a rebuilt index).
+func createdFromID(id string) time.Time {
+	if len(id) >= 14 {
+		if t, err := time.ParseInLocation("20060102150405", id[:14], time.UTC); err == nil {
+			return t
+		}
+	}
+	if len(id) >= 8 {
+		if t, err := time.ParseInLocation("20060102", id[:8], time.UTC); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+// absPath normalizes a user-supplied path to absolute form so it matches the
+// absolute paths stored in the database — `zet permanent fleet/note.md` run
+// from inside $ZET_PATH would otherwise fail the exact-string DB lookup.
+func absPath(path string) string {
+	if path == "" {
+		return path
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	return abs
 }
 
 func zettelBySlug(zr repository.ZettelRepository, slug string) (*model.Zettel, error) {

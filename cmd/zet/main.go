@@ -170,7 +170,7 @@ func main() {
 					"If no path is given, opens fzf to pick from fleet notes only.\n" +
 					"Use 'zet fleet <path>' to move a note back if you change your mind.",
 				Action: func(c *cli.Context) error {
-					path := c.Args().First()
+					path := absPath(c.Args().First())
 					if path == "" {
 						zet, err := pickFiltered(zr, "Promote to permanent> ", "fleet")
 						if err != nil {
@@ -199,7 +199,7 @@ func main() {
 					"keeping its existing filename.\n\n" +
 					"If no path is given, opens fzf to pick from permanent notes only.",
 				Action: func(c *cli.Context) error {
-					path := c.Args().First()
+					path := absPath(c.Args().First())
 					if path == "" {
 						zet, err := pickFiltered(zr, "Move to fleet> ", "permanent")
 						if err != nil {
@@ -250,7 +250,7 @@ func main() {
 						}
 						path = zet.Path
 					default:
-						path = arg
+						path = absPath(arg)
 					}
 					zet := &model.Zettel{Path: path}
 					if !zet.IsValid(cfg) {
@@ -341,7 +341,7 @@ func main() {
 				ArgsUsage:   "[path]",
 				Description: "Permanently deletes the note file and removes it from the database.\nThis cannot be undone (unless you have git history in your notes repo).\n\nIf no path is given, opens fzf to pick a note interactively.",
 				Action: func(c *cli.Context) error {
-					path := c.Args().First()
+					path := absPath(c.Args().First())
 					if path == "" {
 						zet, err := Pick(zr, "Remove> ")
 						if err != nil {
@@ -370,7 +370,7 @@ func main() {
 					if c.NArg() == 0 {
 						return cli.ShowCommandHelp(c, "save")
 					}
-					zet, err := Save(zr, c.Args().First())
+					zet, err := Save(zr, absPath(c.Args().First()))
 					if err != nil {
 						return fmt.Errorf("save: %w", err)
 					}
@@ -399,7 +399,7 @@ func main() {
 				Description: "Lists every note that this note points to via [[wikilinks]].\n" +
 					"If no path is given, opens fzf to pick a note interactively.",
 				Action: func(c *cli.Context) error {
-					path := c.Args().First()
+					path := absPath(c.Args().First())
 					if path == "" {
 						zet, err := Pick(zr, "")
 						if err != nil {
@@ -426,7 +426,7 @@ func main() {
 				Description: "Lists every note that references this note via [[wikilinks]].\n" +
 					"If no path is given, opens fzf to pick a note interactively.",
 				Action: func(c *cli.Context) error {
-					path := c.Args().First()
+					path := absPath(c.Args().First())
 					if path == "" {
 						zet, err := Pick(zr, "")
 						if err != nil {
@@ -516,7 +516,7 @@ func main() {
 						}
 						destPath = dst.Path
 					case 1:
-						sourcePath = args[0]
+						sourcePath = absPath(args[0])
 						dst, err := Pick(zr, "Merge destination> ")
 						if err != nil {
 							return fmt.Errorf("merge: %w", err)
@@ -526,8 +526,8 @@ func main() {
 						}
 						destPath = dst.Path
 					default:
-						sourcePath = args[0]
-						destPath = args[1]
+						sourcePath = absPath(args[0])
+						destPath = absPath(args[1])
 					}
 
 					if sourcePath == destPath {
@@ -565,7 +565,7 @@ func main() {
 					"run 'zet brokenlinks' afterwards to find and resolve them manually.\n\n" +
 					"If no path is given, opens fzf to pick a note interactively.",
 				Action: func(c *cli.Context) error {
-					path := c.Args().First()
+					path := absPath(c.Args().First())
 					if path == "" {
 						zet, err := Pick(zr, "")
 						if err != nil {

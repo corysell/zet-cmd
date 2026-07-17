@@ -12,8 +12,12 @@ import (
 	"strings"
 )
 
-// DefaultPerms is the default file permission mode.
+// DefaultPerms is the default file permission mode. Notes are personal data,
+// so files are owner-only.
 const DefaultPerms = 0600
+
+// DefaultDirPerms is the default directory permission mode.
+const DefaultDirPerms = 0700
 
 // Create creates an empty file at path.
 func Create(path string) error {
@@ -51,7 +55,7 @@ func ReadLines(filePath string) ([]string, error) {
 
 // Write creates or overwrites a file with the given text.
 func Write(path string, text string) error {
-	f, err := os.OpenFile(path, os.O_TRUNC|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(path, os.O_TRUNC|os.O_CREATE|os.O_WRONLY, DefaultPerms)
 	if err != nil {
 		return err
 	}
@@ -63,7 +67,7 @@ func Write(path string, text string) error {
 
 // Mkdir creates a directory and all parents.
 func Mkdir(path string) error {
-	return os.MkdirAll(path, 0755)
+	return os.MkdirAll(path, DefaultDirPerms)
 }
 
 // List returns all files in a directory (non-recursive).
@@ -98,7 +102,7 @@ func InsertLine(path, newLine string) error {
 		return err
 	}
 	content := strings.Join(lines, "\n") + "\n" + newLine + "\n"
-	return os.WriteFile(path, []byte(content), 0644)
+	return os.WriteFile(path, []byte(content), DefaultPerms)
 }
 
 // InsertLineAtIndex inserts a line at the given zero-based line index.
@@ -114,7 +118,7 @@ func InsertLineAtIndex(path, newLine string, index int) error {
 		}
 		content += line + "\n"
 	}
-	return os.WriteFile(path, []byte(content), 0644)
+	return os.WriteFile(path, []byte(content), DefaultPerms)
 }
 
 // Input prints a prompt and reads a line from stdin.

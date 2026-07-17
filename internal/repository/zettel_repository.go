@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -140,6 +141,21 @@ func (zr *zettelRepository) Save(ctx context.Context, z *model.Zettel) error {
 	if z.Path == "" {
 		z.Path = filepath.Join(zr.config.FleetRoot, z.ID+".md")
 	}
+	// The Go-side default mirrors the column default; an explicit value (e.g.
+	// parsed from a created: metadata line) survives index rebuilds. Note:
+	// strftime defaults can't be used in these named queries — sqlx misparses
+	// the ':' inside the format string as a bind parameter.
+	if z.CreatedAt.T.IsZero() {
+		z.CreatedAt = model.Time{T: time.Now()}
+	}
+
+	// Slugs are unique (idx_zettel_slug); suffix -2, -3, … on collision so a
+	// second note with the same title cannot break wikilink resolution.
+	uniq, err := zr.uniqueSlug(ctx, z.Slug, z.ID, nil)
+	if err != nil {
+		return err
+	}
+	z.Slug = uniq
 
 	// New-note inserts use "on conflict do nothing" + retry so that two concurrent
 	// zet processes started in the same second cannot overwrite each other.
@@ -151,8 +167,8 @@ func (zr *zettelRepository) Save(ctx context.Context, z *model.Zettel) error {
 			}
 
 			rows, err := zr.DB.DB.NamedQueryContext(ctx, `
-			insert into zettel (id, title, slug, content, type, path)
-			values (:id, :title, :slug, :content, :type, :path)
+			insert into zettel (id, title, slug, content, type, path, created_at)
+			values (:id, :title, :slug, :content, :type, :path, :created_at)
 			on conflict (id) do nothing
 			returning id, title, slug, content, type, path, created_at, updated_at`, z)
 			if err != nil {
@@ -168,9 +184,11 @@ func (zr *zettelRepository) Save(ctx context.Context, z *model.Zettel) error {
 		return ErrIDCollision
 	}
 
+	// created_at is only set on first insert — for existing rows the stored
+	// value stays authoritative.
 	query := `
-	insert into zettel (id, title, slug, content, type, path)
-	values (:id, :title, :slug, :content, :type, :path)
+	insert into zettel (id, title, slug, content, type, path, created_at)
+	values (:id, :title, :slug, :content, :type, :path, :created_at)
 	on conflict (id) do update set
 		title = excluded.title, slug = excluded.slug,
 		content = excluded.content, type = excluded.type, path = excluded.path
@@ -190,6 +208,10 @@ func (zr *zettelRepository) Save(ctx context.Context, z *model.Zettel) error {
 }
 
 func (zr *zettelRepository) SaveBulk(ctx context.Context, zettels ...*model.Zettel) error {
+	if len(zettels) == 0 {
+		return nil
+	}
+	taken := make(map[string]string, len(zettels)) // slug → id, within this batch
 	for _, z := range zettels {
 		if z.Title == "" {
 			return errors.New("title cannot be empty")
@@ -209,11 +231,20 @@ func (zr *zettelRepository) SaveBulk(ctx context.Context, zettels ...*model.Zett
 		if z.Type == "" {
 			z.Type = "fleet"
 		}
+		if z.CreatedAt.T.IsZero() {
+			z.CreatedAt = model.Time{T: time.Now()}
+		}
+		uniq, err := zr.uniqueSlug(ctx, z.Slug, z.ID, taken)
+		if err != nil {
+			return err
+		}
+		z.Slug = uniq
+		taken[uniq] = z.ID
 	}
 
 	_, err := zr.DB.DB.NamedExecContext(ctx, `
-	insert into zettel (id, title, slug, content, type, path)
-	values (:id, :title, :slug, :content, :type, :path)
+	insert into zettel (id, title, slug, content, type, path, created_at)
+	values (:id, :title, :slug, :content, :type, :path, :created_at)
 	on conflict(id) do update set
 		title = excluded.title, slug = excluded.slug,
 		content = excluded.content, type = excluded.type, path = excluded.path
@@ -357,7 +388,7 @@ func (zr *zettelRepository) LastOpened(ctx context.Context, zettel *model.Zettel
 	return zr.DB.DB.GetContext(ctx, zettel, `
 	select z.* from history as h
 	inner join zettel as z on h.zettel_id = z.id
-	order by h.updated_at desc limit 1`)
+	order by h.updated_at desc, h.rowid desc limit 1`)
 }
 
 func (zr *zettelRepository) InsertHistory(ctx context.Context, zet *model.Zettel) error {
@@ -373,7 +404,8 @@ func (zr *zettelRepository) History(ctx context.Context) ([]*model.Zettel, error
 	err := zr.DB.DB.SelectContext(ctx, &zettels, `
 	select z.* from zettel as z
 	inner join history as h on z.id = h.zettel_id
-	order by h.updated_at desc limit 50`)
+	-- rowid breaks ties when several notes are opened in the same millisecond
+	order by h.updated_at desc, h.rowid desc limit 50`)
 	return zettels, err
 }
 
@@ -432,14 +464,50 @@ func (zr *zettelRepository) Backlinks(ctx context.Context, zet *model.Zettel) ([
 }
 
 func (zr *zettelRepository) Search(ctx context.Context, query string) ([]*model.Zettel, error) {
+	escaped := ftsEscape(query)
+	if escaped == "" {
+		return nil, nil
+	}
 	var zettels []*model.Zettel
 	err := zr.DB.DB.SelectContext(ctx, &zettels, `
 	select z.id, z.title, z.slug, z.content, z.type, z.path, z.created_at, z.updated_at
 	from zettel z
 	join zettel_fts zf on (zf.rowid = z.rowid)
 	where zettel_fts match ?
-	order by rank`, query)
+	order by rank`, escaped)
 	return zettels, err
+}
+
+// ftsEscape quotes each term so user input is matched literally instead of
+// being parsed as FTS5 query syntax — `foo(` or `"bar` would otherwise be a
+// syntax error. Porter stemming still applies inside quoted phrases.
+func ftsEscape(query string) string {
+	terms := strings.Fields(query)
+	for i, t := range terms {
+		terms[i] = `"` + strings.ReplaceAll(t, `"`, `""`) + `"`
+	}
+	return strings.Join(terms, " ")
+}
+
+// uniqueSlug returns base or the first base-N suffix not used by any other
+// zettel. taken maps slugs claimed earlier in the same batch to their zettel
+// id (nil for single saves); id is the caller's own zettel so an unchanged
+// slug is never treated as a conflict with itself.
+func (zr *zettelRepository) uniqueSlug(ctx context.Context, base, id string, taken map[string]string) (string, error) {
+	s := base
+	for i := 2; ; i++ {
+		if owner, inBatch := taken[s]; !inBatch || owner == id {
+			var existing string
+			err := zr.DB.DB.GetContext(ctx, &existing, `select id from zettel where slug = ?`, s)
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && existing == id && id != "") {
+				return s, nil
+			}
+			if err != nil {
+				return "", err
+			}
+		}
+		s = fmt.Sprintf("%s-%d", base, i)
+	}
 }
 
 func (zr *zettelRepository) Reset(ctx context.Context) error {
@@ -448,7 +516,8 @@ func (zr *zettelRepository) Reset(ctx context.Context) error {
 }
 
 func emptyContent(title string) string {
-	return fmt.Sprintf("# %s\n\n\n\ntags:\n\n", title)
+	now := time.Now().Format(model.MetaTimeLayout)
+	return fmt.Sprintf("# %s\n\n\n\ncreated: %s\nmodified: %s\ntags:\n\n", title, now, now)
 }
 
 // isosec generates second-resolution IDs and appends a sequence suffix when

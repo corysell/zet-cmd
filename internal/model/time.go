@@ -16,8 +16,12 @@ type Time struct {
 // fractional seconds do not have trailing zeros removed.
 const rfc3339Milli = "2006-01-02T15:04:05.000Z07:00"
 
-// Value satisfies driver.Valuer interface.
-func (t *Time) Value() (driver.Value, error) {
+// Value satisfies driver.Valuer interface. A zero Time binds as NULL so
+// inserts can fall back to the column default via coalesce.
+func (t Time) Value() (driver.Value, error) {
+	if t.T.IsZero() {
+		return nil, nil
+	}
 	return t.T.UTC().Format(rfc3339Milli), nil
 }
 
