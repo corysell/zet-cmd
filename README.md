@@ -1,70 +1,93 @@
-# zet - Terminal Zettelkasten
+# zet
 
-A cross-platform (Windows, macOS, Linux) terminal-first zettelkasten tool with
-fleet/permanent note types, full-text search, and git auto-commit.
+A terminal Zettelkasten for Windows, macOS, and Linux. Capture an idea in a **fleet** note, turn it into a **permanent** note when it's ready, or write about your day in the **journal**. Everything you write lives in Markdown. SQLite powers local search, links, and history.
 
-## Features
+[Install](#install) · [Quick start](#quick-start) · [Journal](#journal) · [Upgrading](#upgrading-and-syncing) · [Git backups](#git-backups) · [Commands](#commands)
 
-- **Fleet notes** - raw captures, your inbox of unprocessed thoughts
-- **Permanent notes** - refined, atomic, finished notes
-- **Backlog** - view all fleet notes at a glance (`zet backlog`)
-- **Journal** - append thoughts with `zet j "text"` or open the day in your editor with `zet j`.
-- **Todo** - an interactive TUI todo list built with [Charmbracelet Bubble Tea](https://github.com/charmbracelet/bubbletea) using Todo+ format (`zet todo`); tag notes with `#todo` and surface them with `zet todo notes`
-- **Quick capture** - `zet quick "thought"` with no editor, pure speed
-- **Wikilinks** - link with `[[slug]]` or `[[slug|display text]]`. Rename and merge update incoming links.
-- **Tags** - list exact tag counts and combine tags with full-text and type filters.
-- **SQLite FTS5** - full-text search with Porter stemming across all notes
-- **Git auto-commit** - commit the notes changed by a command in a dedicated notes repository
-- **Pure Go** - no CGO, no C compiler needed; `go build` works everywhere
+## Install
 
-## Installation
+Use Go 1.24.2 or later. The build uses pure Go and needs no C compiler.
 
 ```sh
-git clone https://github.com/corysell/zet
-cd zet
+git clone https://github.com/corysell/zet-cmd.git
+cd zet-cmd
 go install ./cmd/zet
+zet --version
 ```
 
-This builds the binary and places it in `$GOPATH/bin` (usually `~/go/bin`), making `zet` available everywhere. Make sure `$GOPATH/bin` is on your `PATH`.
+If your shell can't find `zet`, add the directory from `go env GOBIN` to your `PATH`. If that setting is empty, use the `bin` directory under `go env GOPATH`, usually `~/go/bin`.
 
-Use Go 1.24.2 or later. Interactive note pickers require `fzf`. Install `bat` for highlighted previews. Choose a blocking editor such as `nvim` or `code --wait` so zet can read your changes on exit.
+Interactive pickers use [fzf](https://github.com/junegunn/fzf). Install [bat](https://github.com/sharkdp/bat) for highlighted previews. For editing, set `EDITOR` to a command that waits for you to close the file, such as `nvim` or `code --wait`. Otherwise zet looks for `nvim`, `vim`, then `nano`.
 
-## Configuration
+## Quick start
 
-Set `ZET_PATH` to your notes directory. If unset, defaults to `~/zet`.
+Run `zet info` to see where zet stores your files. The default root is `~/zet`. To use another directory, set `ZET_PATH` before capturing your first note. Git is optional.
 
-```sh
-# Linux/macOS (~/.zshrc or ~/.bashrc)
-export ZET_PATH="$HOME/notes"
-export EDITOR="nvim"
+**PowerShell** (add to `$PROFILE` to keep these settings)
 
-# Windows (PowerShell profile)
-$env:ZET_PATH = "C:\Users\You\notes"
+```powershell
+$env:ZET_PATH = "$HOME\notes"
 $env:EDITOR = "nvim"
 ```
 
-Initialize a git repo in your notes folder for auto-commit:
+**Bash or Zsh** (add to `~/.bashrc` or `~/.zshrc`)
 
 ```sh
-git init "$ZET_PATH"
-git -C "$ZET_PATH" remote add origin <your-private-github-repo>
+export ZET_PATH="$HOME/notes"
+export EDITOR="nvim"
 ```
 
-### Upgrading to 0.3.0
+Try a capture and a search without opening an editor.
 
-The first run upgrades SQLite, repairs old search entries, and indexes tags and link aliases from cached notes. Run `zet sync` to pick up changes made outside zet. Sync reads regular Markdown files directly in `fleet/` and `permanent/`. Keep a nonempty title on the first line, normally `# Title`.
+```sh
+zet q "Read about route filtering #networking"
+zet backlog
+zet search --fleet --tag networking "routing"
+```
 
-New notes carry a stable ID in an HTML comment such as `<!-- zet-id: ABC123 -->`. Keep this line when editing or moving a note. Remove it from a copy intended to become a separate note. Duplicate IDs stop sync and leave the previous index intact.
+Run `zet last` to flesh out the note in your editor. Use `zet perm` to pick a fleet note and move it to `permanent/`. The timestamp filename becomes a slug derived from the title. `zet fleet` moves a permanent note back to the inbox.
 
-Ordinary sync leaves Markdown untouched. To give all legacy files persistent IDs, run `zet sync --assign-ids` once. This appends missing ID comments and commits the affected files if Git is enabled. Rename, promotion, demotion, and merge also preserve the identity of the resulting note. Legacy files without comments still depend on the local index and filename.
+| Inside the notes directory | What lives there |
+| --- | --- |
+| `fleet/` | Quick captures and notes in progress |
+| `permanent/` | Notes you promoted, such as `ospf-basics.md` |
+| `journal/` | One file per local day, unless you set `ZET_JOURNAL_PATH` |
+| `todo.md` | Interactive Todo+ task list opened by `zet todo` |
+| `.zet.db` | Local SQLite index and visit history. Keep it out of Git. |
 
-### Git behavior
+## Finding and connecting notes
 
-Auto-commit runs only when the notes root has its own Git repository. It includes changes in the affected files, including manual edits to those files. Unrelated staged files stay staged. If a commit fails, zet reports the error and keeps the saved notes.
+`zet open` searches fleet and permanent notes with fzf. Narrow the picker with `zet open fleet` or `zet open perm`. `zet pick` and `zet search` without arguments open the same picker. A file path can be absolute or relative to your current directory.
 
-Add `/.zet.db*` to the notes repository's `.gitignore` to hide the local SQLite cache from manual Git commands. If earlier versions committed SQLite files, remove them from tracking with `git rm --cached --ignore-unmatch -- .zet.db .zet.db-shm .zet.db-wal .zet.db-journal` inside the notes repository and commit that change. Existing Git history still contains earlier copies. `zet push` checks for tracked database files, commits managed Markdown changes, pulls with rebase, syncs the index, and pushes to the configured upstream.
+```sh
+zet new "OSPF"
+zet search "OSPF"
+zet tags networking
+zet search --perm --tag networking "OSPF"
+zet todo notes
+zet links
+zet backlinks
+zet brokenlinks
+```
+
+Put flags before the query. Search uses SQLite FTS5 with Porter stemming, so `routing` matches `route`. Combine `--tag` with one scope. Tags are case-insensitive and counted once per note. `zet todo notes` finds `#todo`, which is distinct from `#todos`. Tags can include letters, numbers, underscores, hyphens, and slashes.
+
+Link to another title with `[[ospf]]` or give it a label with `[[ospf|routing]]`. The parser skips inline code and fenced examples. If multiple titles produce the same link target, `zet brokenlinks` reports the ambiguity. Give the notes distinct titles to resolve it.
+
+Use `zet rename` to change a heading and update incoming links in ordinary notes. From your notes directory, preview the affected paths before renaming an existing permanent note.
+
+```sh
+zet rename --dry-run permanent/ospf.md "OSPF Basics"
+zet rename permanent/ospf.md "OSPF Basics"
+```
+
+This changes `[[ospf|routing]]` to `[[ospf-basics|routing]]`. Editing a heading directly leaves incoming links untouched.
+
+`zet merge` opens a temporary document containing the current destination and source. **Saving and closing removes the source**, keeps the destination ID, and redirects incoming links. Quit without saving to cancel. An empty result or a concurrent change to an input aborts the merge. Rename and merge leave journal entries unchanged.
 
 ## Journal
+
+**The default journal shares the notes Git repository.** Journal changes are committed locally when Git is configured. A later `zet push` sends those commits to the notes remote. Quick append text may also appear in your shell history. Use the editor for sensitive text.
 
 Run `zet j` to open today in your editor. Pass text to append immediately. All positional words are entry text, so `zet j yesterday` writes “yesterday” into today's file. Use flags before the text to select a different day.
 
@@ -83,7 +106,7 @@ zet search --journal "cards"
 zet search --all "cards"           # include both notes and journal entries
 ```
 
-The journal uses one Markdown file per local day in a flat directory. Appends use the current local time, even when writing about another day. For example, `journal/20261213-sunday.md` could contain
+The journal uses one Markdown file per local day in a flat directory. Appends use the current local time, even when writing about another day. For example, `journal/20261213-sunday.md` might look like this.
 
 ```markdown
 # Sunday, December 13, 2026
@@ -95,9 +118,9 @@ Played cards with the kids. #family
 <!-- zet-id: journal-20261213 -->
 ```
 
-### Finding past entries in 0.4.1
+### Finding past entries
 
-In `zet open journal`, type a date such as `2026-04-08` or `20260408`, a weekday, a tag or part of the text. You can also open an existing journal file directly, for example `zet open ~/zet/journal/20260408-wednesday.md`. To create a missing day, use `zet j --date YYYY-MM-DD`.
+In `zet open journal`, type a date such as `2026-04-08` or `20260408`, a weekday, a tag or part of the text. You can also open an existing journal file directly, for example `zet open journal/20260408-wednesday.md` from the notes directory. To create a missing day, use `zet j --date YYYY-MM-DD`.
 
 Pass `--journal` to limit these commands to the journal or `--all` to include ordinary notes as well. Put flags before paths and tag names.
 
@@ -117,13 +140,16 @@ Journal history begins with visits made in 0.4.1, including quick appends. The l
 
 Journal entries stay out of ordinary search, pickers, history, backlog, tags, tasks and backlinks. Explicit journal searches build a temporary in-memory index from disk. Use `zet links <journal-file>` to follow outgoing wikilinks. Renaming or merging notes leaves journal text alone.
 
-**The default journal shares the notes Git repository.** Journal changes are committed locally when Git is configured. A later `zet push` sends those commits to the notes remote. Quick append text may also appear in your shell history. Use the editor for sensitive text.
-
 For separate storage, set `ZET_JOURNAL_PATH` before writing or migrating. The path names the journal directory itself. A separate journal auto-commits only if it has its own Git repository. Configure and push that repository independently. Changing the variable does not move existing entries.
 
 ```powershell
 $env:ZET_JOURNAL_PATH = "$HOME\private-journal"
 $env:ZET_JOURNAL_REMINDER = "true"
+```
+
+```sh
+export ZET_JOURNAL_PATH="$HOME/private-journal"
+export ZET_JOURNAL_REMINDER=true
 ```
 
 Reminders are off by default. When enabled, `zet backlog` or `zet todo` shows a short prompt at most once per local day if you have not written yet. There is no background process.
@@ -137,37 +163,60 @@ zet j --migrate
 
 Preview the moves first. The migration recognizes fleet files named like `20260408-wednesday-daily.md`, checks the weekday, preserves the body, replaces the old ID and updates generated headings. It stops on destination conflicts, refreshes the notes index and commits affected paths where Git is configured. Unmigrated daily files remain ordinary fleet notes. Previous Git history still contains their earlier versions. If a daily note already exists for the selected date, zet asks you to migrate it before writing another entry.
 
-## Usage
+## Upgrading and syncing
+
+The first run upgrades the local database automatically. Run `zet sync` after restoring a backup or editing multiple files outside zet. It reads regular Markdown files directly inside `fleet/` and `permanent/`, refreshes links and tags, and drops missing files from the index. Keep a nonempty title on the first line, normally `# Title`.
+
+**Plain `zet sync` leaves Markdown untouched.** Use `zet save path/to/note.md` to index one external edit and record a visit. Saving a changed note can update its timestamp lines and commit the file if Git is enabled.
+
+New fleet notes have a UTC timestamp in the filename and local `created:` and `modified:` times in the file. The creation date stays readable after promotion. A separate ID comment keeps the note's identity stable through renames, moves, and index rebuilds.
+
+```markdown
+# OSPF Basics
+
+See [[route-filtering]].
+
+created: 2026-04-08 09:15
+modified: 2026-12-13 20:47
+tags: #networking
+
+<!-- zet-id: ABC123 -->
+```
+
+Keep the ID when moving a note. Remove it from a copy intended to become a new note. Duplicate IDs stop sync and leave the previous index intact.
+
+For older notes, `zet sync --assign-ids` writes missing ID comments and commits the affected files when Git is enabled. Without a comment, identity depends on the filename and local index. See [moving older daily notes](#moving-older-daily-notes) for the separate journal migration.
+
+## Git backups
+
+To enable automatic commits, initialize a dedicated Git repository in your **notes directory**. The commands below run from that directory. For a new repository, create a `.gitignore` file there with the line `/.zet.db*` before running these commands.
 
 ```sh
-zet new "Check Point cert renewal causes OSPF drop"   # create + open in editor
-zet q "Look into NetBrain pricing tomorrow"           # quick capture, no editor
-zet j                                                 # open today's journal
-zet j "Played cards with the kids. #family"            # append without opening an editor
-zet backlog                                           # see all fleet notes
-zet todo                                              # open interactive todo list
-zet todo notes                                        # list all notes tagged #todo
-zet search "OSPF"                                     # full-text search
-zet tags                                              # tag counts by note
-zet tags networking                                   # notes tagged #networking
-zet search --tag networking --perm "OSPF"             # put filters before the query
-zet rename --dry-run ~/notes/permanent/ospf.md "OSPF Basics"
-zet history                                           # 50 most recently opened
-zet last                                              # open most recent note
-zet open                                              # fleet and permanent only
-zet open fleet                                        # fuzzy pick from fleet only
-zet open perm                                         # fuzzy pick from permanent only
-zet links                                             # pick a note, show what it links to
-zet backlinks                                         # pick a note, show what links to it
-zet merge                                             # pick source + destination, merge interactively
-zet rm                                                # pick a note to delete
-zet perm ~/notes/fleet/20240407141523.md              # promote to permanent
-zet fleet ~/notes/permanent/ospf-notes.md             # move back to fleet
-zet info                                              # show config paths
-zet sync                                              # rebuild index from disk
+git init
+git add .gitignore
+git commit -m "Ignore the local zet database"
+```
+
+Once the repository exists, zet commits the files a command changes, including any manual edits in those files. Unrelated staged files stay staged. If a commit fails, zet reports the error and keeps the saved notes.
+
+To connect an empty **private** remote, replace the example URL with your own and review the commits first. The default journal shares this repository. For separate storage, see [privacy and backups](#privacy-and-backups).
+
+```sh
+git remote add origin https://github.com/YOUR-USER/YOUR-PRIVATE-NOTES.git
+git push -u origin HEAD
+```
+
+After the upstream is set, `zet push` commits pending changes to `fleet/*.md`, `permanent/*.md`, and `todo.md`, pulls with rebase, refreshes the index, and pushes the branch. This sends all local commits, including journal entries committed by zet. Push an external journal repository separately.
+
+If an older version tracked SQLite files, `zet push` stops. Add the ignore rule above, then untrack the local files and commit the change. Earlier copies remain in Git history.
+
+```sh
+git rm --cached --ignore-unmatch -- .zet.db .zet.db-shm .zet.db-wal .zet.db-journal
 ```
 
 ## Commands
+
+Run `zet --help` for the full list or `zet journal --help` for one command. Optional paths generally open a picker when omitted.
 
 | Command | Aliases | Description |
 | --- | --- | --- |
@@ -176,7 +225,7 @@ zet sync                                              # rebuild index from disk
 | `journal [thought...]` | `j`, `daily`, `d` | Open a day or append a timestamped entry |
 | `backlog` | `bl` | List all fleet notes |
 | `todo` | `t` | Open the interactive todo list (`todo.md`) |
-| `todo notes` | | List all notes tagged `#todo` |
+| `todo notes` | `todo n` | List all notes tagged `#todo` |
 | `permanent [path]` | `perm`, `p` | Promote fleet note to permanent |
 | `fleet [path]` | `f` | Move permanent note back to fleet |
 | `open [scope or path]` | `o` | Pick from ordinary notes, restrict to `fleet`, `perm` or `journal`, or use `all` for everything |
@@ -187,22 +236,14 @@ zet sync                                              # rebuild index from disk
 | `last` | `l` | Open most recent note |
 | `remove [path]` | `rm` | Confirm deletion, or use `--yes` to skip confirmation |
 | `rename [path] [title]` | `rn` | Rewrite the title and backlinks. Preview paths with `--dry-run` |
-| `save <path>` | | Re-index a note edited outside zet |
+| `save <path>` | | Index a changed note and update timestamps |
 | `sync [--assign-ids]` | | Rebuild the index, optionally adding missing ID comments |
 | `push` | | Commit managed Markdown files, pull, sync and push |
 | `links [path]` | `ln` | List notes this note links to via `[[wikilinks]]` |
 | `backlinks [path]` | `blk` | List notes that link to this note |
-| `merge [src] [dst]` | `mg` | Merge two notes - `:wq` commits, `:q!` cancels |
+| `merge [src] [dst]` | `mg` | Save to merge and remove the source, or quit without saving to cancel |
 | `brokenlinks` | | Report missing and ambiguous wikilink targets |
 | `info` | | Show config paths |
-
-## Links and tags
-
-Use `zet rename` to change a title and rewrite incoming links in one operation. For example, renaming “OSPF” to “OSPF Basics” turns `[[ospf|routing]]` into `[[ospf-basics|routing]]`. Changing a heading directly in your editor does not rewrite other files. Run `zet brokenlinks` to check for unresolved or ambiguous targets.
-
-Merge opens a temporary document using the current files. Saving redirects references from the source to the destination and keeps the destination ID. Quit without saving to cancel. An empty result or a concurrent change to an input aborts the operation.
-
-Tags are case-insensitive and counted once per note. `#todo` and `#todos` are distinct. Tags may contain letters, numbers, underscores, hyphens and slashes. The parser skips inline code and fenced code examples.
 
 ## Acknowledgements
 
