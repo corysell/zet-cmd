@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -22,7 +23,7 @@ const (
 
 func header(title string) {
 	width := 60
-	line := strings.Repeat("─", width-len(title)-3)
+	line := strings.Repeat("─", max(0, width-len(title)-3))
 	fmt.Printf("%s%s── %s %s%s\n", bold, cyan, title, line, reset)
 }
 
@@ -55,6 +56,8 @@ func typeTag(t string) string {
 	switch t {
 	case "fleet":
 		return fmt.Sprintf("%s%s fleet %s", yellow, bold, reset)
+	case "journal":
+		return fmt.Sprintf("%s%s journal %s", cyan, bold, reset)
 	case "permanent":
 		return fmt.Sprintf("%s%s perm  %s", green, bold, reset)
 	default:
@@ -75,7 +78,11 @@ func PrintZettels(title string, zettels []*model.Zettel) {
 
 	for _, z := range zettels {
 		tag := typeTag(z.Type)
-		updated := relativeTime(z.UpdatedAt.T)
+		stamp := z.UpdatedAt.T
+		if !z.VisitedAt.T.IsZero() {
+			stamp = z.VisitedAt.T
+		}
+		updated := relativeTime(stamp)
 		fmt.Printf("  %s %s%s%s\n", tag, bold, z.Title, reset)
 		fmt.Printf("      %s%s%s  %s%s%s\n", gray, z.Path, reset, dim, updated, reset)
 		fmt.Println()
@@ -97,5 +104,5 @@ func PrintInfo(msg string) {
 
 // PrintError prints a red X followed by the message.
 func PrintError(msg string) {
-	fmt.Printf("%s%s✗%s %s\n", bold, red, reset, msg)
+	fmt.Fprintf(os.Stderr, "%s%s✗%s %s\n", bold, red, reset, msg)
 }

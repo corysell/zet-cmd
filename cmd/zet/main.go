@@ -2,14 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/corysell/zet/internal/config"
 	"github.com/corysell/zet/internal/migrate"
-	"github.com/corysell/zet/internal/model"
 	"github.com/corysell/zet/internal/repository"
 	"github.com/corysell/zet/pkg/database"
 	"github.com/corysell/zet/pkg/fs"
@@ -34,11 +35,21 @@ func main() {
 		log.Fatalf("zet: migration failed: %v", err)
 	}
 
+	defer db.DB.Close()
 	zr := repository.NewZettelRepository(db, cfg)
+	if err := zr.Backfill(context.Background()); err != nil {
+		log.Fatalf("zet: index upgrade: %v", err)
+	}
 
+	open := func(c *cli.Context) error {
+		if c.NArg() > 1 {
+			return errors.New("expected a single scope or file path")
+		}
+		return openEntry(zr, c.Args().First(), fs.Editor)
+	}
 	app := &cli.App{
 		Name:                 "zet",
-		Version:              "0.2.0",
+		Version:              "0.4.1",
 		Usage:                "A zettelkasten for the terminal",
 		UsageText:            "zet <command> [args]",
 		EnableBashCompletion: true,
@@ -58,14 +69,7 @@ func main() {
 						return fmt.Errorf("new: %w", err)
 					}
 					ui.PrintSuccess(fmt.Sprintf("created %s", zet.Path))
-					if err := fs.Editor(zet.Path); err != nil {
-						return fmt.Errorf("new: cannot open editor: %w", err)
-					}
-					if _, err := Save(zr, zet.Path); err != nil {
-						ui.PrintError(fmt.Sprintf("warning: could not index note: %v", err))
-					}
-					fs.GitCommit(cfg.Root, "zet: "+title)
-					return nil
+					return editNote(zr, zet.Path, "zet: "+title, fs.Editor)
 				},
 			},
 			{
@@ -84,35 +88,10 @@ func main() {
 						return fmt.Errorf("quick: %w", err)
 					}
 					ui.PrintSuccess(fmt.Sprintf("captured → %s", zet.Path))
-					fs.GitCommit(cfg.Root, "zet: "+title)
-					return nil
+					return fs.GitCommit(cfg.Root, "zet: "+title, zet.Path)
 				},
 			},
-			{
-				Name:        "daily",
-				Aliases:     []string{"d"},
-				Usage:       "Open today's daily note (creates it if needed)",
-				Description: "Opens a daily note for today in your editor. If today's note\n" +
-					"doesn't exist yet, creates it in fleet/ with the date as the title.\n" +
-					"Run it multiple times throughout the day to keep appending.",
-				Action: func(_ *cli.Context) error {
-					zet, created, err := Daily(zr)
-					if err != nil {
-						return fmt.Errorf("daily: %w", err)
-					}
-					if created {
-						ui.PrintSuccess(fmt.Sprintf("created %s", zet.Path))
-					}
-					if err := fs.Editor(zet.Path); err != nil {
-						return fmt.Errorf("daily: cannot open editor: %w", err)
-					}
-					if _, err := Save(zr, zet.Path); err != nil {
-						ui.PrintError(fmt.Sprintf("warning: could not index note: %v", err))
-					}
-					fs.GitCommit(cfg.Root, "zet: daily")
-					return nil
-				},
-			},
+			journalCommand(zr),
 			{
 				Name:        "backlog",
 				Aliases:     []string{"bl"},
@@ -124,6 +103,7 @@ func main() {
 						return fmt.Errorf("backlog: %w", err)
 					}
 					ui.PrintZettels("BACKLOG", zettels)
+					journalReminder(cfg, db.DB.DB, time.Now())
 					return nil
 				},
 			},
@@ -132,11 +112,12 @@ func main() {
 				Aliases:   []string{"t"},
 				Usage:     "Open your structured todo list",
 				ArgsUsage: "[subcommand]",
-				Description: "Opens $ZET_PATH/todo.md in $EDITOR (creates it from a template if needed).\n" +
+				Description: "Opens $ZET_PATH/todo.md in the interactive task list (creates it from a template if needed).\n" +
 					"The file uses Todo+ format — compatible with the Todo+ VSCode extension.\n\n" +
 					"   zet todo          open todo.md\n" +
 					"   zet todo notes    list all notes containing #todo",
 				Action: func(_ *cli.Context) error {
+					journalReminder(cfg, db.DB.DB, time.Now())
 					if err := TodoOpen(cfg); err != nil {
 						return fmt.Errorf("todo: %w", err)
 					}
@@ -146,8 +127,8 @@ func main() {
 					{
 						Name:        "notes",
 						Aliases:     []string{"n"},
-						Usage:       "List all notes containing #todo",
-						Description: "Finds every note whose content contains the literal text '#todo'.\nAdd #todo anywhere in a note body to surface it here.",
+						Usage:       "List notes tagged #todo",
+						Description: "Finds notes tagged #todo.\nAdd #todo anywhere in a note body to surface it here.",
 						Action: func(_ *cli.Context) error {
 							zettels, err := Todo(zr)
 							if err != nil {
@@ -181,13 +162,12 @@ func main() {
 						}
 						path = zet.Path
 					}
-					zet, err := Permanent(zr, path)
+					plan, err := moveNote(zr, path, "permanent")
 					if err != nil {
 						return fmt.Errorf("permanent: %w", err)
 					}
-					ui.PrintSuccess(fmt.Sprintf("promoted → %s", zet.Path))
-					fs.GitCommit(cfg.Root, "zet: promote "+zet.Title)
-					return nil
+					ui.PrintSuccess(fmt.Sprintf("promoted → %s", plan.result.Path))
+					return fs.GitCommit(cfg.Root, "zet: promote "+plan.result.Title, plan.paths()...)
 				},
 			},
 			{
@@ -210,88 +190,55 @@ func main() {
 						}
 						path = zet.Path
 					}
-					zet, err := Fleet(zr, path)
+					plan, err := moveNote(zr, path, "fleet")
 					if err != nil {
 						return fmt.Errorf("fleet: %w", err)
 					}
-					ui.PrintSuccess(fmt.Sprintf("moved to fleet → %s", zet.Path))
-					fs.GitCommit(cfg.Root, "zet: fleet "+zet.Title)
-					return nil
+					ui.PrintSuccess(fmt.Sprintf("moved to fleet → %s", plan.result.Path))
+					return fs.GitCommit(cfg.Root, "zet: fleet "+plan.result.Title, plan.paths()...)
 				},
 			},
 			{
 				Name:        "open",
 				Aliases:     []string{"o"},
-				Usage:       "Open a note in your editor",
-				ArgsUsage:   "[fleet|perm|permanent|path]",
-				Description: "Opens the note at the given path in $EDITOR and re-indexes it on close.\nWith no args: fzf picker across all notes.\nWith 'fleet', 'perm', or 'permanent': fzf picker filtered to that type.",
-				Action: func(c *cli.Context) error {
-					arg := c.Args().First()
-					var path string
-					switch arg {
-					case "", "fleet", "perm", "permanent":
-						typeFilter := map[string]string{
-							"fleet":     "fleet",
-							"perm":      "permanent",
-							"permanent": "permanent",
-						}[arg]
-						prompt := map[string]string{
-							"fleet":     "Open fleet> ",
-							"perm":      "Open permanent> ",
-							"permanent": "Open permanent> ",
-							"":          "Open> ",
-						}[arg]
-						zet, err := pickFiltered(zr, prompt, typeFilter)
-						if err != nil {
-							return fmt.Errorf("open: %w", err)
-						}
-						if zet == nil {
-							return nil
-						}
-						path = zet.Path
-					default:
-						path = arg
-					}
-					zet := &model.Zettel{Path: path}
-					if !zet.IsValid(cfg) {
-						return fmt.Errorf("open: invalid path %s", path)
-					}
-					if err := fs.Editor(zet.Path); err != nil {
-						return fmt.Errorf("open: %w", err)
-					}
-					if _, err := Save(zr, zet.Path); err != nil {
-						ui.PrintError(fmt.Sprintf("warning: could not index note: %v", err))
-					}
-					fs.GitCommit(cfg.Root, "zet: edit "+path)
-					return nil
-				},
+				Usage:       "Fuzzy-pick or open an existing file",
+				ArgsUsage:   "[fleet|perm|permanent|journal|j|all|path]",
+				Description: "Defaults to fleet and permanent. Use journal or j for private entries, or all to include them with notes.",
+				Action:      open,
 			},
+			tagsCommand(zr),
 			{
-				Name:        "search",
-				Aliases:     []string{"s"},
-				Usage:       "Full-text search across all notes",
-				ArgsUsage:   "[query]",
-				Description: "With a query: FTS5 search with Porter stemming — 'routing' matches 'route'.\nWithout a query: opens fzf to fuzzy-search titles and content interactively,\nthen opens the selected note in your editor.\nThe '#' character is stripped by the tokenizer — use 'zet todo' for tag lookups.",
+				Name:      "search",
+				Aliases:   []string{"s"},
+				Usage:     "Full-text search by query, tag and note type",
+				ArgsUsage: "[query]",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "tag", Usage: "filter by exact tag"},
+					&cli.BoolFlag{Name: "perm", Aliases: []string{"permanent"}, Usage: "permanent notes only"},
+					&cli.BoolFlag{Name: "fleet", Usage: "fleet notes only"},
+					&cli.BoolFlag{Name: "journal", Usage: "search only the journal"},
+					&cli.BoolFlag{Name: "all", Usage: "include personal journal entries"},
+				},
+				Description: "Search with FTS5 and Porter stemming, or run without arguments for fzf.",
 				Action: func(c *cli.Context) error {
-					if c.NArg() == 0 {
-						zet, err := Pick(zr, "")
-						if err != nil {
-							return fmt.Errorf("search: %w", err)
+					kind := ""
+					for _, scope := range []string{"perm", "fleet", "journal", "all"} {
+						if c.Bool(scope) {
+							if kind != "" {
+								return errors.New("choose one of --perm, --fleet, --journal or --all")
+							}
+							kind = scope
 						}
-						if zet == nil {
-							return nil
-						}
-						if err := fs.Editor(zet.Path); err != nil {
-							return fmt.Errorf("search: cannot open editor: %w", err)
-						}
-						if _, err := Save(zr, zet.Path); err != nil {
-							ui.PrintError(fmt.Sprintf("warning: could not index note: %v", err))
-						}
-						fs.GitCommit(cfg.Root, "zet: edit "+zet.Path)
-						return nil
+					}
+					if kind == "perm" {
+						kind = "permanent"
+					}
+					tag := c.String("tag")
+					if c.NArg() == 0 && tag == "" && kind == "" {
+						return open(c)
 					}
 					query := strings.Join(c.Args().Slice(), " ")
-					zettels, err := Search(zr, query)
+					zettels, err := searchScope(c.Context, zr, query, tag, kind)
 					if err != nil {
 						return fmt.Errorf("search: %w", err)
 					}
@@ -299,43 +246,11 @@ func main() {
 					return nil
 				},
 			},
-			{
-				Name:        "history",
-				Aliases:     []string{"h"},
-				Usage:       "List the 50 most recently opened notes",
-				Description: "Shows notes ordered by when you last opened them in zet, most recent first.",
-				Action: func(_ *cli.Context) error {
-					zettels, err := History(zr)
-					if err != nil {
-						return fmt.Errorf("history: %w", err)
-					}
-					ui.PrintZettels("HISTORY", zettels)
-					return nil
-				},
-			},
-			{
-				Name:        "last",
-				Aliases:     []string{"l"},
-				Usage:       "Open the most recently edited note",
-				Description: "Looks up the top entry in your history and opens it directly in $EDITOR.",
-				Action: func(_ *cli.Context) error {
-					zet, err := Last(zr)
-					if err != nil {
-						return fmt.Errorf("last: %w", err)
-					}
-					ui.PrintInfo(fmt.Sprintf("%s  %s", zet.Title, zet.Path))
-					if err := fs.Editor(zet.Path); err != nil {
-						return fmt.Errorf("last: %w", err)
-					}
-					if _, err := Save(zr, zet.Path); err != nil {
-						ui.PrintError(fmt.Sprintf("warning: could not index note: %v", err))
-					}
-					fs.GitCommit(cfg.Root, "zet: edit "+zet.Path)
-					return nil
-				},
-			},
+			historyCommand(zr),
+			lastCommand(zr),
 			{
 				Name:        "remove",
+				Flags:       []cli.Flag{&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "skip confirmation"}},
 				Aliases:     []string{"rm"},
 				Usage:       "Delete a note from disk and the index",
 				ArgsUsage:   "[path]",
@@ -352,13 +267,15 @@ func main() {
 						}
 						path = zet.Path
 					}
+					if !c.Bool("yes") && !fs.InputConfirm("Remove "+path+"?") {
+						return nil
+					}
 					zet, err := Remove(zr, path)
 					if err != nil {
 						return fmt.Errorf("remove: %w", err)
 					}
 					ui.PrintSuccess(fmt.Sprintf("removed %s", zet.Title))
-					fs.GitCommit(cfg.Root, "zet: remove "+zet.Title)
-					return nil
+					return fs.GitCommit(cfg.Root, "zet: remove "+zet.Title, zet.Path)
 				},
 			},
 			{
@@ -375,111 +292,35 @@ func main() {
 						return fmt.Errorf("save: %w", err)
 					}
 					ui.PrintSuccess(fmt.Sprintf("indexed %s", zet.Title))
-					fs.GitCommit(cfg.Root, "zet: save "+zet.Title)
-					return nil
+					return fs.GitCommit(cfg.Root, "zet: save "+zet.Title, zet.Path)
 				},
 			},
 			{
 				Name:        "sync",
+				Flags:       []cli.Flag{&cli.BoolFlag{Name: "assign-ids", Usage: "write stable ID comments into legacy Markdown files"}},
 				Usage:       "Rebuild the entire index from disk",
-				Description: "Walks every file in fleet/ and permanent/, re-indexes them all, resolves\nwikilinks, and removes database entries for files that no longer exist.\nUse this after bulk file operations or if the index gets out of sync.",
-				Action: func(_ *cli.Context) error {
-					if err := Sync(zr); err != nil {
+				Description: "Indexes top-level Markdown files in fleet/ and permanent/, resolves\nwikilinks, and removes database entries for files that no longer exist.\nUse this after bulk file operations or if the index gets out of sync.",
+				Action: func(c *cli.Context) error {
+					fn := Sync
+					if c.Bool("assign-ids") {
+						fn = assignIDs
+					}
+					if err := fn(zr); err != nil {
 						return fmt.Errorf("sync: %w", err)
 					}
 					ui.PrintSuccess("synced")
 					return nil
 				},
 			},
+			linksCommand(zr),
+			backlinksCommand(zr),
+			brokenLinksCommand(zr),
 			{
-				Name:      "links",
-				Aliases:   []string{"ln"},
-				Usage:     "Show notes this note links to",
-				ArgsUsage: "[path]",
-				Description: "Lists every note that this note points to via [[wikilinks]].\n" +
-					"If no path is given, opens fzf to pick a note interactively.",
-				Action: func(c *cli.Context) error {
-					path := c.Args().First()
-					if path == "" {
-						zet, err := Pick(zr, "")
-						if err != nil {
-							return fmt.Errorf("links: %w", err)
-						}
-						if zet == nil {
-							return nil
-						}
-						path = zet.Path
-					}
-					zettels, err := Links(zr, path)
-					if err != nil {
-						return fmt.Errorf("links: %w", err)
-					}
-					ui.PrintZettels("LINKS", zettels)
-					return nil
-				},
-			},
-			{
-				Name:      "backlinks",
-				Aliases:   []string{"blk"},
-				Usage:     "Show notes that link to this note",
-				ArgsUsage: "[path]",
-				Description: "Lists every note that references this note via [[wikilinks]].\n" +
-					"If no path is given, opens fzf to pick a note interactively.",
-				Action: func(c *cli.Context) error {
-					path := c.Args().First()
-					if path == "" {
-						zet, err := Pick(zr, "")
-						if err != nil {
-							return fmt.Errorf("backlinks: %w", err)
-						}
-						if zet == nil {
-							return nil
-						}
-						path = zet.Path
-					}
-					zettels, err := Backlinks(zr, path)
-					if err != nil {
-						return fmt.Errorf("backlinks: %w", err)
-					}
-					ui.PrintZettels("BACKLINKS", zettels)
-					return nil
-				},
-			},
-			{
-				Name:        "brokenlinks",
-				Usage:       "Find notes with wikilinks pointing to missing notes",
-				Description: "Scans all notes for [[wikilinks]] and reports any whose target slug\ndoes not exist in the index. Run 'zet sync' first if results look wrong.",
-				Action: func(_ *cli.Context) error {
-					zettels, err := BrokenLinks(zr)
-					if err != nil {
-						return fmt.Errorf("brokenlinks: %w", err)
-					}
-					ui.PrintZettels("BROKEN LINKS", zettels)
-					return nil
-				},
-			},
-			{
-				Name:        "pick",
-				Aliases:     []string{"pk"},
-				Usage:       "Fuzzy-pick any note to open (requires fzf)",
-				Description: "Pipes all notes into fzf for interactive fuzzy selection, then opens\nthe chosen note in $EDITOR. Install bat for a syntax-highlighted preview.",
-				Action: func(_ *cli.Context) error {
-					zet, err := Pick(zr, "")
-					if err != nil {
-						return fmt.Errorf("pick: %w", err)
-					}
-					if zet == nil {
-						return nil
-					}
-					if err := fs.Editor(zet.Path); err != nil {
-						return fmt.Errorf("pick: %w", err)
-					}
-					if _, err := Save(zr, zet.Path); err != nil {
-						ui.PrintError(fmt.Sprintf("warning: could not index note: %v", err))
-					}
-					fs.GitCommit(cfg.Root, "zet: edit "+zet.Path)
-					return nil
-				},
+				Name:      "pick",
+				Aliases:   []string{"pk"},
+				Usage:     "Alias for open (requires fzf for interactive selection)",
+				ArgsUsage: "[fleet|perm|permanent|journal|j|all|path]",
+				Action:    open,
 			},
 			{
 				Name:      "merge",
@@ -534,36 +375,32 @@ func main() {
 						return fmt.Errorf("merge: source and destination cannot be the same note")
 					}
 
-					saved, err := Merge(zr, sourcePath, destPath)
+					plan, err := planMerge(zr, sourcePath, destPath, fs.Editor)
 					if err != nil {
 						return fmt.Errorf("merge: %w", err)
 					}
-					if !saved {
+					if plan == nil {
 						ui.PrintInfo("merge cancelled — no changes made")
 						return nil
 					}
 
-					if _, err := Save(zr, destPath); err != nil {
-						ui.PrintError(fmt.Sprintf("warning: could not index destination: %v", err))
+					if err := plan.apply(zr); err != nil {
+						return fmt.Errorf("merge: %w", err)
 					}
-					if _, err := Remove(zr, sourcePath); err != nil {
-						ui.PrintError(fmt.Sprintf("warning: could not remove source: %v", err))
+					if err := fs.GitCommit(cfg.Root, "zet: merge into "+destPath, plan.paths()...); err != nil {
+						return err
 					}
-					fs.GitCommit(cfg.Root, "zet: merge into "+destPath)
 					ui.PrintSuccess(fmt.Sprintf("merged into %s", destPath))
 					return nil
 				},
 			},
 			{
-				Name:      "rename",
-				Aliases:   []string{"rn"},
-				Usage:     "Rename a note and update its slug",
-				ArgsUsage: "[path]",
-				Description: "Updates the note's title line and re-derives its slug from the new title.\n" +
-					"For permanent notes the file is also renamed to match the new slug.\n\n" +
-					"Wikilinks in other notes that reference the old slug are left untouched —\n" +
-					"run 'zet brokenlinks' afterwards to find and resolve them manually.\n\n" +
-					"If no path is given, opens fzf to pick a note interactively.",
+				Name:        "rename",
+				Aliases:     []string{"rn"},
+				Usage:       "Rename a note and rewrite its backlinks",
+				ArgsUsage:   "[path] [title]",
+				Flags:       []cli.Flag{&cli.BoolFlag{Name: "dry-run", Usage: "show affected paths without writing files"}},
+				Description: "Updates the title, permanent filename and inbound wikilinks. Omitting the title prompts for it.",
 				Action: func(c *cli.Context) error {
 					path := c.Args().First()
 					if path == "" {
@@ -577,32 +414,42 @@ func main() {
 						path = zet.Path
 					}
 
-					existing := &model.Zettel{Path: path}
-					if err := zr.Get(context.Background(), existing); err == nil {
+					if existing, err := readNote(zr, path); err == nil {
 						ui.PrintInfo(fmt.Sprintf("current title: %s", existing.Title))
 					}
 
-					newTitle := strings.TrimSpace(fs.Input("New title: "))
+					newTitle := strings.TrimSpace(strings.Join(c.Args().Tail(), " "))
+					if newTitle == "" {
+						newTitle = strings.TrimSpace(fs.Input("New title: "))
+					}
 					if newTitle == "" {
 						return fmt.Errorf("rename: title cannot be empty")
 					}
 
-					zet, err := Rename(zr, path, newTitle)
+					plan, err := planRename(zr, path, newTitle)
+					if err == nil && c.Bool("dry-run") {
+						for _, file := range plan.paths() {
+							fmt.Println(file)
+						}
+						return nil
+					}
+					if err == nil {
+						err = plan.apply(zr)
+					}
 					if err != nil {
 						return fmt.Errorf("rename: %w", err)
 					}
 
-					ui.PrintSuccess(fmt.Sprintf("renamed → %s", zet.Path))
-					fs.GitCommit(cfg.Root, "zet: rename "+zet.Title)
-					return nil
+					ui.PrintSuccess(fmt.Sprintf("renamed → %s", plan.result.Path))
+					return fs.GitCommit(cfg.Root, "zet: rename "+plan.result.Title, plan.paths()...)
 				},
 			},
 			{
 				Name:        "push",
 				Usage:       "Commit, pull, and push the notes repo to remote",
-				Description: "Stages and commits any uncommitted changes, does a 'git pull --rebase',\nthen pushes to the remote. Requires your notes folder to be a git repo\nwith a remote configured.",
+				Description: "Commits changes to managed Markdown files, does a 'git pull --rebase',\nthen pushes to the remote. Requires your notes folder to be a git repo\nwith a remote configured.",
 				Action: func(_ *cli.Context) error {
-					if err := GitPush(cfg.Root); err != nil {
+					if err := GitPush(zr); err != nil {
 						return fmt.Errorf("push: %w", err)
 					}
 					ui.PrintSuccess("pushed")
@@ -612,11 +459,12 @@ func main() {
 			{
 				Name:        "info",
 				Usage:       "Show current configuration paths",
-				Description: "Prints the root, fleet, permanent, and database paths zet is using.\nSet ZET_PATH to change where your notes live (defaults to ~/zet).",
+				Description: "Prints the root, fleet, permanent, journal and database paths zet is using.\nSet ZET_PATH to change where your notes live (defaults to ~/zet).",
 				Action: func(_ *cli.Context) error {
 					fmt.Printf("\n  \033[1mroot\033[0m       %s\n", cfg.Root)
 					fmt.Printf("  \033[1mfleet\033[0m      %s\n", cfg.FleetRoot)
 					fmt.Printf("  \033[1mpermanent\033[0m  %s\n", cfg.PermanentRoot)
+					fmt.Printf("  \033[1mjournal\033[0m    %s\n", cfg.JournalRoot)
 					fmt.Printf("  \033[1mdatabase\033[0m   %s\n\n", cfg.DatabaseURL)
 					return nil
 				},

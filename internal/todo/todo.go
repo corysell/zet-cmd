@@ -2,17 +2,20 @@ package todo
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/corysell/zet/pkg/fs"
 )
 
 // State represents a todo item's completion status.
 type State int
 
 const (
-	Pending   State = iota
+	Pending State = iota
 	Done
 	Cancelled
 )
@@ -33,6 +36,8 @@ type Project struct {
 // File represents a parsed todo.md file as a list of projects.
 type File struct {
 	Projects []*Project
+	original []byte
+	initial  string
 }
 
 var reMeta = regexp.MustCompile(`\s*@(?:done|cancelled)\([^)]*\)\s*$`)
@@ -45,7 +50,7 @@ func Parse(path string) (*File, error) {
 		return nil, err
 	}
 
-	f := &File{}
+	f := &File{original: data}
 	var current *Project
 
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
@@ -72,14 +77,20 @@ func Parse(path string) (*File, error) {
 				f.Projects = append(f.Projects, current)
 			}
 			current.Items = append(current.Items, parseItem(trimmed))
+			continue
 		}
+		return nil, fmt.Errorf("unsupported line in %s, refusing to overwrite: %q", path, line)
 	}
 
+	f.initial = f.render()
 	return f, scanner.Err()
 }
 
 func parseItem(s string) *Item {
 	item := &Item{}
+	if s == "[ ]" || s == "[x]" || s == "[-]" {
+		s += " "
+	}
 	switch {
 	case strings.HasPrefix(s, "[ ] "):
 		item.State = Pending
@@ -115,6 +126,14 @@ func parseItem(s string) *Item {
 
 // Write serializes the file back to disk in [ ]/[x]/[-] format.
 func (f *File) Write(path string) error {
+	text := f.render()
+	if text == f.initial {
+		return nil
+	}
+	return fs.Apply([]fs.Change{{Path: path, Before: f.original, After: []byte(text)}}, func() error { return nil })
+}
+
+func (f *File) render() string {
 	var sb strings.Builder
 	for i, proj := range f.Projects {
 		if i > 0 {
@@ -125,7 +144,7 @@ func (f *File) Write(path string) error {
 			sb.WriteString("\t" + item.format() + "\n")
 		}
 	}
-	return os.WriteFile(path, []byte(sb.String()), 0644)
+	return sb.String()
 }
 
 func (item *Item) format() string {

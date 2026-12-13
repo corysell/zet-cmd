@@ -22,6 +22,7 @@ func CreateDatabase(t *testing.T, cfg *config.Config) *database.Database {
 		t.Fatal(err)
 	}
 
+	t.Cleanup(func() { db.DB.Close() })
 	if err := migrate.Up(db.DB.DB); err != nil {
 		t.Fatal(err)
 	}

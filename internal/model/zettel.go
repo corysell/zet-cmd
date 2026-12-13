@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gosimple/slug"
 	"github.com/corysell/zet/internal/config"
 	"github.com/corysell/zet/pkg/fs"
+	"github.com/gosimple/slug"
 )
 
 // Zettel represents a single note with its metadata, content, and wikilinks.
@@ -19,8 +19,11 @@ type Zettel struct {
 	Path      string `db:"path" json:"path"`
 	Type      string `db:"type" json:"type"`
 	CreatedAt Time   `db:"created_at" json:"createdAt"`
+	VisitedAt Time   `db:"visited_at" json:"-"`
 	UpdatedAt Time   `db:"updated_at" json:"updatedAt"`
 
+	HasID   bool      `db:"-" json:"-"`
+	Tags    []string  `db:"-" json:"tags"`
 	Content string    `db:"content" json:"-"`
 	Lines   []string  `json:"-"`
 	Links   []*Zettel `json:"-"`
@@ -28,18 +31,11 @@ type Zettel struct {
 
 // IsValid checks if the zettel exists on disk and lives under a known root.
 func (z *Zettel) IsValid(cfg *config.Config) bool {
-	if z.Path == "" {
-		if z.ID == "" {
-			return false
-		}
-		fleetPath := filepath.Join(cfg.FleetRoot, z.ID+".md")
-		permPath := filepath.Join(cfg.PermanentRoot, z.ID+".md")
-		return fs.Exists(fleetPath) || fs.Exists(permPath)
-	}
-	if !fs.Exists(z.Path) {
+	info, err := os.Lstat(z.Path)
+	if err != nil || !info.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(z.Path), ".md") {
 		return false
 	}
-	return isPathWithin(z.Path, cfg.FleetRoot) || isPathWithin(z.Path, cfg.PermanentRoot)
+	return directChild(z.Path, cfg.FleetRoot) || directChild(z.Path, cfg.PermanentRoot)
 }
 
 // Read reads a zettel from disk and populates all metadata fields.
@@ -48,38 +44,30 @@ func (z *Zettel) Read(cfg *config.Config) error {
 		return fmt.Errorf("zettel is not valid: %s", z.Path)
 	}
 
-	lines, err := fs.ReadLines(z.Path)
+	data, err := os.ReadFile(z.Path)
 	if err != nil {
 		return err
 	}
-	if len(lines) == 0 {
-		return fmt.Errorf("zettel is empty: %s", z.Path)
-	}
-
-	z.ID = z.readID()
-	z.Title = strings.TrimPrefix(lines[0], "# ")
-	z.Slug = slug.Make(z.Title)
-	z.Content = strings.Join(lines, "\n")
-	z.Lines = lines
 	z.Type = z.readType(cfg)
+	z.ID = z.readID()
+	return z.Parse(string(data))
+}
 
-	var links []*Zettel
-	seen := make(map[string]bool)
-	for _, line := range lines {
-		for _, result := range fs.MatchAllSubstrings("[[", "]]", line) {
-			if seen[result] || result == z.Slug || result == "" {
-				continue
-			}
-			s := result
-			if !slug.IsSlug(s) {
-				s = slug.Make(s)
-			}
-			links = append(links, &Zettel{Slug: s})
-			seen[result] = true
-		}
+// Parse keeps the original bytes for lossless edits, including CRLF and trailing newlines.
+func (z *Zettel) Parse(content string) error {
+	z.Content = content
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	z.Lines = lines
+	z.Title = strings.TrimSpace(strings.TrimPrefix(lines[0], "# "))
+	if z.Title == "" {
+		return fmt.Errorf("missing title in %s", z.Path)
 	}
-	z.Links = links
+	z.Slug = slug.Make(z.Title)
 
+	if err := z.parseID(); err != nil {
+		return err
+	}
+	z.ParseReferences()
 	return nil
 }
 
@@ -104,38 +92,21 @@ func (z *Zettel) readID() string {
 }
 
 func (z *Zettel) readType(cfg *config.Config) string {
-	if isPathWithin(z.Path, cfg.FleetRoot) {
+	if directChild(z.Path, cfg.FleetRoot) {
 		return "fleet"
 	}
-	if isPathWithin(z.Path, cfg.PermanentRoot) {
+	if directChild(z.Path, cfg.PermanentRoot) {
 		return "permanent"
 	}
 	return ""
 }
 
-func isPathWithin(path, root string) bool {
-	absPath, err := filepath.Abs(filepath.Clean(path))
+// Only accept the same top-level files that sync enumerates.
+func directChild(path, root string) bool {
+	parent, err := os.Stat(filepath.Dir(path))
 	if err != nil {
 		return false
 	}
-	absRoot, err := filepath.Abs(filepath.Clean(root))
-	if err != nil {
-		return false
-	}
-
-	// Resolve symlinks when possible.
-	if p, err := filepath.EvalSymlinks(absPath); err == nil {
-		absPath = p
-	}
-	if r, err := filepath.EvalSymlinks(absRoot); err == nil {
-		absRoot = r
-	}
-
-	absPath = strings.TrimRight(absPath, string(os.PathSeparator))
-	absRoot = strings.TrimRight(absRoot, string(os.PathSeparator))
-	rel, err := filepath.Rel(absRoot, absPath)
-	if err != nil {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)))
+	dir, err := os.Stat(root)
+	return err == nil && os.SameFile(parent, dir)
 }

@@ -2,22 +2,20 @@ package repository
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/muxit-studio/test/assert"
-	"github.com/muxit-studio/test/require"
 	"github.com/corysell/zet/internal/config"
 	"github.com/corysell/zet/internal/model"
 	"github.com/corysell/zet/internal/test/sqltest"
+	"github.com/muxit-studio/test/assert"
+	"github.com/muxit-studio/test/require"
 )
-
-var cfg = config.NewWithPath(filepath.Join(os.TempDir(), "zet-repo-test"))
 
 func TestZettelRepository_Get(t *testing.T) {
 	t.Run("can get a zettel", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -45,6 +43,7 @@ func TestZettelRepository_Get(t *testing.T) {
 
 func TestZettelRepository_Create(t *testing.T) {
 	t.Run("can create a zettel", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -62,6 +61,7 @@ func TestZettelRepository_Create(t *testing.T) {
 	})
 
 	t.Run("can create bulk zettel", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -121,6 +121,7 @@ tempor invidunt ut labore et dolore magna aliquyam
 
 func TestZettelRepository_Link(t *testing.T) {
 	t.Run("can link different zettels", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -144,6 +145,7 @@ func TestZettelRepository_Link(t *testing.T) {
 	})
 
 	t.Run("can unlink different zettels", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -181,6 +183,7 @@ func TestZettelRepository_Link(t *testing.T) {
 	})
 
 	t.Run("can get backlinks", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -212,6 +215,7 @@ func TestZettelRepository_Link(t *testing.T) {
 	})
 
 	t.Run("can link bulk", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -241,6 +245,7 @@ func TestZettelRepository_Link(t *testing.T) {
 
 func TestZettelRepository_Remove(t *testing.T) {
 	t.Run("can remove a zettel", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -263,6 +268,7 @@ func TestZettelRepository_Remove(t *testing.T) {
 	})
 
 	t.Run("can remove a zettel and its links", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -277,6 +283,7 @@ func TestZettelRepository_Remove(t *testing.T) {
 	})
 
 	t.Run("can remove zettel in bulk", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -305,6 +312,7 @@ func TestZettelRepository_Remove(t *testing.T) {
 
 func TestZettelRepository_List(t *testing.T) {
 	t.Run("can list all fleets", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -326,6 +334,7 @@ func TestZettelRepository_List(t *testing.T) {
 	})
 
 	t.Run("can list all permanent", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -355,6 +364,7 @@ func TestZettelRepository_List(t *testing.T) {
 	})
 
 	t.Run("can list all zettels", func(t *testing.T) {
+		cfg := config.NewWithPath(t.TempDir())
 		db := sqltest.CreateDatabase(t, cfg)
 		repo := NewZettelRepository(db, cfg)
 
@@ -381,13 +391,6 @@ func TestZettelRepository_List(t *testing.T) {
 		all, err := repo.ListAll(context.Background())
 		require.Equal(t, err, nil, "failed to list all")
 		assert.Equal(t, len(all), 3, "should have 3 total zettels")
-	})
-}
-
-func TestZettelRepository_Search(t *testing.T) {
-	t.Run("can search by query", func(t *testing.T) {
-		// Search tests require FTS5 triggers to fire, which happens on insert.
-		// Skipped for now — covered by integration tests when running against real data.
 	})
 }
 

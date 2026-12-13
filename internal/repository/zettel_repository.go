@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gosimple/slug"
-	"github.com/jmoiron/sqlx"
 	"github.com/corysell/zet/internal/config"
 	"github.com/corysell/zet/internal/model"
 	"github.com/corysell/zet/pkg/database"
+	"github.com/gosimple/slug"
+	"github.com/jmoiron/sqlx"
 )
 
 var (
@@ -32,6 +32,10 @@ var (
 // ZettelRepository defines all database operations for managing zettels,
 // links, and history.
 type ZettelRepository interface {
+	Backfill(context.Context) error
+	Tags(context.Context) ([]TagCount, error)
+	Filter(ctx context.Context, query, tag, kind string) ([]*model.Zettel, error)
+	Index(ctx context.Context, notes []*model.Zettel, full bool, opened string) error
 	Get(ctx context.Context, zettel *model.Zettel) error
 	Save(ctx context.Context, zettel *model.Zettel) error
 	SaveBulk(ctx context.Context, zettels ...*model.Zettel) error
@@ -47,6 +51,8 @@ type ZettelRepository interface {
 	LastOpened(ctx context.Context, zettel *model.Zettel) error
 	InsertHistory(ctx context.Context, zettel *model.Zettel) error
 	History(ctx context.Context) ([]*model.Zettel, error)
+	RecordJournalVisit(ctx context.Context, key string) error
+	RecentVisits(ctx context.Context, includeNotes bool) ([]Visit, error)
 	ListFleet(ctx context.Context) ([]*model.Zettel, error)
 	ListPermanent(ctx context.Context) ([]*model.Zettel, error)
 	ListTodo(ctx context.Context) ([]*model.Zettel, error)
@@ -190,6 +196,9 @@ func (zr *zettelRepository) Save(ctx context.Context, z *model.Zettel) error {
 }
 
 func (zr *zettelRepository) SaveBulk(ctx context.Context, zettels ...*model.Zettel) error {
+	if len(zettels) == 0 {
+		return nil
+	}
 	for _, z := range zettels {
 		if z.Title == "" {
 			return errors.New("title cannot be empty")
@@ -357,23 +366,20 @@ func (zr *zettelRepository) LastOpened(ctx context.Context, zettel *model.Zettel
 	return zr.DB.DB.GetContext(ctx, zettel, `
 	select z.* from history as h
 	inner join zettel as z on h.zettel_id = z.id
-	order by h.updated_at desc limit 1`)
+	order by h.updated_at desc,h.rowid desc limit 1`)
 }
 
 func (zr *zettelRepository) InsertHistory(ctx context.Context, zet *model.Zettel) error {
-	_, err := zr.DB.DB.ExecContext(ctx, `
-	insert into history (zettel_id)
-	values (?) on conflict (zettel_id) do update
-	set updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')`, zet.ID)
+	_, err := zr.DB.DB.ExecContext(ctx, recordHistory, zet.ID)
 	return err
 }
 
 func (zr *zettelRepository) History(ctx context.Context) ([]*model.Zettel, error) {
 	var zettels []*model.Zettel
 	err := zr.DB.DB.SelectContext(ctx, &zettels, `
-	select z.* from zettel as z
+	select z.*,h.updated_at as visited_at from zettel as z
 	inner join history as h on z.id = h.zettel_id
-	order by h.updated_at desc limit 50`)
+	order by h.updated_at desc,h.rowid desc limit 50`)
 	return zettels, err
 }
 
@@ -391,13 +397,8 @@ func (zr *zettelRepository) ListPermanent(ctx context.Context) ([]*model.Zettel,
 	return zettels, err
 }
 
-// ListTodo returns all notes whose content contains the literal string "#todo".
-// Uses LIKE rather than FTS5 so the # character is matched exactly.
 func (zr *zettelRepository) ListTodo(ctx context.Context) ([]*model.Zettel, error) {
-	var zettels []*model.Zettel
-	err := zr.DB.DB.SelectContext(ctx, &zettels,
-		`select * from zettel where content like '%#todo%' order by updated_at desc`)
-	return zettels, err
+	return zr.Filter(ctx, "", "todo", "")
 }
 
 func (zr *zettelRepository) ListAll(ctx context.Context) ([]*model.Zettel, error) {
@@ -420,6 +421,7 @@ func (zr *zettelRepository) Backlinks(ctx context.Context, zet *model.Zettel) ([
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var zettels []*model.Zettel
 	for rows.Next() {
 		z := &model.Zettel{}
@@ -432,14 +434,7 @@ func (zr *zettelRepository) Backlinks(ctx context.Context, zet *model.Zettel) ([
 }
 
 func (zr *zettelRepository) Search(ctx context.Context, query string) ([]*model.Zettel, error) {
-	var zettels []*model.Zettel
-	err := zr.DB.DB.SelectContext(ctx, &zettels, `
-	select z.id, z.title, z.slug, z.content, z.type, z.path, z.created_at, z.updated_at
-	from zettel z
-	join zettel_fts zf on (zf.rowid = z.rowid)
-	where zettel_fts match ?
-	order by rank`, query)
-	return zettels, err
+	return zr.Filter(ctx, query, "", "")
 }
 
 func (zr *zettelRepository) Reset(ctx context.Context) error {

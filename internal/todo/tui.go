@@ -179,7 +179,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Always allow a clean quit, even if the parsed file currently renders no rows.
 	if msg.String() == "q" || msg.String() == "ctrl+c" {
-		m.file.Write(m.path)
 		return m, tea.Quit
 	}
 
@@ -199,11 +198,6 @@ func (m *model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	r := m.rows[m.cursor]
 
 	switch msg.String() {
-
-	// ── Quit ──────────────────────────────────────────────────────────────
-	case "q", "ctrl+c":
-		m.file.Write(m.path)
-		return m, tea.Quit
 
 	// ── Navigation ────────────────────────────────────────────────────────
 	case "up", "k":
@@ -658,6 +652,8 @@ func splitTags(s string) (text, tags string) {
 // Run launches the full-screen TUI for the given todo file.
 func Run(file *File, path string) error {
 	p := tea.NewProgram(newModel(file, path), tea.WithAltScreen())
-	_, err := p.Run()
-	return err
+	if _, err := p.Run(); err != nil {
+		return err
+	}
+	return file.Write(path)
 }

@@ -60,15 +60,6 @@ func Editor(path string) error {
 	return cmd.Run()
 }
 
-// GitCommit stages all changes in dir and commits with the given message.
-// Silently does nothing if dir is not a git repo or git is not installed.
-func GitCommit(dir, message string) {
-	if err := exec.Command("git", "-C", dir, "add", ".").Run(); err != nil {
-		return
-	}
-	exec.Command("git", "-C", dir, "commit", "-m", message).Run()
-}
-
 // splitCommand splits a command line into tokens, preserving quoted segments.
 func splitCommand(s string) ([]string, error) {
 	s = strings.TrimSpace(s)

@@ -1,0 +1,111 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/corysell/zet/internal/model"
+)
+
+// Use one sequence for both histories so two visits in the same millisecond
+// retain their true order, even when switching from notes to the journal.
+const nextVisit = `(1 + max(
+  coalesce((select max(rowid) from history),0),
+  coalesce((select max(rowid) from journal_history),0)
+))`
+
+const recordHistory = `insert into history(rowid,zettel_id) values(` + nextVisit + `,?)
+ on conflict(zettel_id) do update set updated_at=excluded.updated_at,rowid=excluded.rowid`
+
+// Index reconciles a disk snapshot or individual saves in a single transaction.
+// Upsert by ID to keep history, and resolve links only after removing stale rows.
+func (zr *zettelRepository) Index(ctx context.Context, notes []*model.Zettel, full bool, opened string) error {
+	tx, err := zr.DB.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	live := make(map[string]string, len(notes))
+	for _, z := range notes {
+		if prev, ok := live[z.ID]; ok {
+			return fmt.Errorf("duplicate ID %q in %s and %s", z.ID, prev, z.Path)
+		}
+		live[z.ID] = z.Path
+	}
+	if full {
+		var ids []string
+		if err := tx.SelectContext(ctx, &ids, "select id from zettel"); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, ok := live[id]; !ok {
+				if _, err := tx.ExecContext(ctx, "delete from zettel where id=?", id); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	var oldSlug string
+	single := !full && len(notes) == 1
+	if single {
+		if err = tx.GetContext(ctx, &oldSlug, "select coalesce((select slug from zettel where id=?), '')", notes[0].ID); err != nil {
+			return err
+		}
+	}
+	for _, z := range notes {
+		_, err := tx.ExecContext(ctx, `insert into zettel(id,title,slug,content,type,path)
+  values(?,?,?,?,?,?) on conflict(id) do update set
+  title=excluded.title,slug=excluded.slug,content=excluded.content,type=excluded.type,path=excluded.path
+  where (title,slug,content,type,path) is not
+  (excluded.title,excluded.slug,excluded.content,excluded.type,excluded.path)`,
+			z.ID, z.Title, z.Slug, z.Content, z.Type, z.Path)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "delete from note_ref where source=?", z.ID); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "delete from pending_parse where id=?", z.ID); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "delete from note_tag where note_id=?", z.ID); err != nil {
+			return err
+		}
+		for _, tag := range z.Tags {
+			if _, err = tx.ExecContext(ctx, "insert into note_tag values(?,?)", z.ID, tag); err != nil {
+				return err
+			}
+		}
+		for _, ref := range z.Links {
+			if _, err = tx.ExecContext(ctx, "insert or ignore into note_ref values(?,?)", z.ID, ref.Slug); err != nil {
+				return err
+			}
+		}
+	}
+	// A single save only changes edges from this note or to either of its slugs.
+	var affected string
+	var args []any
+	if single {
+		affected = " where zettel_id=? or zettel_id in (select source from note_ref where slug in (?,?))"
+		args = []any{notes[0].ID, oldSlug, notes[0].Slug}
+	}
+	if _, err = tx.ExecContext(ctx, "delete from link"+affected, args...); err != nil {
+		return err
+	}
+	// Never pick an arbitrary target when two titles normalize to the same slug.
+	resolve := `insert into link(zettel_id,link_id)
+ select r.source,min(t.id) from note_ref r join zettel t on t.slug=r.slug`
+	if single {
+		resolve += " where r.source=? or r.source in (select source from note_ref where slug in (?,?))"
+	}
+	resolve += " group by r.source,r.slug having count(*)=1 and r.source<>min(t.id)"
+	if _, err = tx.ExecContext(ctx, resolve, args...); err != nil {
+		return err
+	}
+	if opened != "" {
+		if _, err = tx.ExecContext(ctx, recordHistory, opened); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

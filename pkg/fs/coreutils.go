@@ -66,7 +66,7 @@ func Mkdir(path string) error {
 	return os.MkdirAll(path, 0755)
 }
 
-// List returns all files in a directory (non-recursive).
+// List returns regular Markdown files in a directory (non-recursive).
 func List(dir string) ([]string, error) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -74,7 +74,9 @@ func List(dir string) ([]string, error) {
 	}
 	var paths []string
 	for _, file := range files {
-		paths = append(paths, filepath.Join(dir, file.Name()))
+		if file.Type().IsRegular() && strings.EqualFold(filepath.Ext(file.Name()), ".md") {
+			paths = append(paths, filepath.Join(dir, file.Name()))
+		}
 	}
 	return paths, nil
 }

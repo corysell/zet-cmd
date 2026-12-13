@@ -3,26 +3,20 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/muxit-studio/test/assert"
-	"github.com/muxit-studio/test/require"
 	"github.com/corysell/zet/internal/config"
 	"github.com/corysell/zet/internal/model"
 	"github.com/corysell/zet/internal/repository"
 	"github.com/corysell/zet/internal/test/sqltest"
-	"github.com/corysell/zet/pkg/fs"
+	"github.com/muxit-studio/test/assert"
+	"github.com/muxit-studio/test/require"
 )
 
 func TestNewZet(t *testing.T) {
 
 	t.Run("create zettels -> linking -> fetching links", func(t *testing.T) {
-		t.Cleanup(func() {
-			cleanup(t)
-		})
 
 		zr, _ := startup(t)
 
@@ -41,9 +35,6 @@ func TestNewZet(t *testing.T) {
 	})
 
 	t.Run("create zettels with fs with links -> sync -> fetching links", func(t *testing.T) {
-		t.Cleanup(func() {
-			cleanup(t)
-		})
 
 		zr, _ := startup(t)
 
@@ -65,14 +56,13 @@ func TestNewZet(t *testing.T) {
 		require.Equal(t, err, nil, "failed to fetch z3")
 		require.Equal(t, len(z3.Links), 2, "z3.Links != 2")
 
-		assert.Equal(t, z3.Links[0].ID == z1.ID, true, "z1.ID not found in z3.Links")
-		assert.Equal(t, z3.Links[1].ID == z2.ID, true, "z2.ID not found in z3.Links")
+		ids := map[string]bool{z3.Links[0].ID: true, z3.Links[1].ID: true}
+		if !ids[z1.ID] || !ids[z2.ID] {
+			t.Fatal("missing link after sync")
+		}
 	})
 
 	t.Run("create zettels with fs with links -> save -> history", func(t *testing.T) {
-		t.Cleanup(func() {
-			cleanup(t)
-		})
 
 		zr, _ := startup(t)
 
@@ -96,8 +86,7 @@ func TestNewZet(t *testing.T) {
 }
 
 func startup(t *testing.T) (repository.ZettelRepository, *config.Config) {
-	t.Setenv("ZET_PATH", filepath.Join(os.TempDir(), "zet-test"))
-	cfg := config.New()
+	cfg := config.NewWithPath(t.TempDir())
 	db := sqltest.CreateDatabase(t, cfg)
 	zr := repository.NewZettelRepository(db, cfg)
 	return zr, cfg
@@ -113,17 +102,4 @@ func saveZet(t *testing.T, zr repository.ZettelRepository, zet *model.Zettel) *m
 	zettel, err := Save(zr, zet.Path)
 	require.Equal(t, err, nil, "failed to save zettel")
 	return zettel
-}
-
-func cleanup(t *testing.T) {
-	zr, cfg := startup(t)
-
-	err := zr.Reset(context.Background())
-	require.Equal(t, err, nil, "failed to reset database")
-
-	err = fs.RemoveAll(cfg.FleetRoot)
-	require.Equal(t, err, nil, "failed to remove fleet root")
-
-	err = fs.RemoveAll(cfg.PermanentRoot)
-	require.Equal(t, err, nil, "failed to remove permanent root")
 }

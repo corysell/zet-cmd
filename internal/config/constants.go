@@ -14,6 +14,7 @@ type Config struct {
 	Root          string
 	FleetRoot     string
 	PermanentRoot string
+	JournalRoot   string
 	DatabaseURL   string
 	TodoFile      string
 }
@@ -32,28 +33,29 @@ func New() *Config {
 		root = filepath.Join(home, "zet")
 	}
 
-	cfg := &Config{
-		Root:          root,
-		FleetRoot:     filepath.Join(root, "fleet"),
-		PermanentRoot: filepath.Join(root, "permanent"),
-		DatabaseURL:   fmt.Sprintf("file:%s", filepath.Join(root, ".zet.db")),
-		TodoFile:      filepath.Join(root, "todo.md"),
+	cfg := NewWithPath(root)
+	if journal := os.Getenv("ZET_JOURNAL_PATH"); journal != "" {
+		path, err := filepath.Abs(journal)
+		if err != nil {
+			panic(err)
+		}
+		cfg.JournalRoot = path
 	}
-
-	if err := cfg.createDirs(); err != nil {
-		panic(fmt.Sprintf("zet: cannot create directories: %v", err))
-	}
-
 	return cfg
 }
 
 // NewWithPath builds a Config with an explicit root path.
 // Intended for use in tests where ZET_PATH should not be consulted.
 func NewWithPath(root string) *Config {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		panic(err)
+	}
 	cfg := &Config{
 		Root:          root,
 		FleetRoot:     filepath.Join(root, "fleet"),
 		PermanentRoot: filepath.Join(root, "permanent"),
+		JournalRoot:   filepath.Join(root, "journal"),
 		DatabaseURL:   fmt.Sprintf("file:%s", filepath.Join(root, ".zet.db")),
 		TodoFile:      filepath.Join(root, "todo.md"),
 	}
