@@ -146,7 +146,7 @@ func main() {
 				Usage:     "Promote a fleet note to permanent",
 				ArgsUsage: "[path]",
 				Description: "Moves a note from fleet/ to permanent/ and renames it from its\n" +
-					"timestamp ID to a slug derived from the note's title.\n\n" +
+					"timestamp filename to a slug derived from the note's title.\n\n" +
 					"   fleet/20260408060117.md  →  permanent/ospf-route-filtering.md\n\n" +
 					"If no path is given, opens fzf to pick from fleet notes only.\n" +
 					"Use 'zet fleet <path>' to move a note back if you change your mind.",
@@ -282,7 +282,7 @@ func main() {
 				Name:        "save",
 				Usage:       "Re-index a note edited outside of zet",
 				ArgsUsage:   "<path>",
-				Description: "Updates the database to reflect changes made to a note file directly\n(e.g. in your file manager or another editor). Also resolves wikilinks.\nYou don't need this after 'zet new', 'zet open', or 'zet pick' — those\nindex automatically.",
+				Description: "Updates the database to reflect changes made to a note file directly\n(e.g. in your file manager or another editor). Also updates timestamps on changed notes and resolves wikilinks.\nYou don't need this after 'zet new', 'zet open', or 'zet pick' — those\nindex automatically.",
 				Action: func(c *cli.Context) error {
 					if c.NArg() == 0 {
 						return cli.ShowCommandHelp(c, "save")

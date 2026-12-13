@@ -250,7 +250,7 @@ func scopedBacklinks(ctx context.Context, zr repository.ZettelRepository, path, 
 	if err = zr.Get(ctx, target); err != nil {
 		return nil, err
 	}
-	if err = zr.Get(ctx, &model.Zettel{Slug: target.Slug}); err != nil {
+	if err = zr.Get(ctx, &model.Zettel{Slug: target.LinkSlug}); err != nil {
 		return nil, err
 	}
 	var notes []*model.Zettel
@@ -266,7 +266,7 @@ func scopedBacklinks(ctx context.Context, zr repository.ZettelRepository, path, 
 	}
 	for _, entry := range entries {
 		for _, link := range entry.Links {
-			if link.Slug == target.Slug {
+			if link.Slug == target.LinkSlug {
 				notes = append(notes, entry)
 				break
 			}

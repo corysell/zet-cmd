@@ -20,7 +20,9 @@ func create(zr repository.ZettelRepository, filename, title string) (*model.Zett
 		return nil, errors.New("expected a single non-empty title")
 	}
 	z := &model.Zettel{ID: rand.Text(), Path: filepath.Join(zr.Config().FleetRoot, filename+".md"), Type: "fleet"}
-	if err := z.Parse(model.WithID("# "+title+"\n\n\n\ntags:\n\n", z.ID)); err != nil {
+	now := time.Now()
+	content := model.StampMetadata("# "+title+"\n\n\n\ntags:\n\n", now, now)
+	if err := z.Parse(model.WithID(content, z.ID)); err != nil {
 		return nil, err
 	}
 	ctx := context.Background()
@@ -73,6 +75,9 @@ func readNote(zr repository.ZettelRepository, path string) (*model.Zettel, error
 			return nil, fmt.Errorf("changed ID in %s, run zet sync", z.Path)
 		}
 		z.ID = existing.ID
+		if z.CreatedAt.T.IsZero() {
+			z.CreatedAt = existing.CreatedAt
+		}
 	} else if !errors.Is(err, repository.ErrZettelNotFound) {
 		return nil, err
 	}
@@ -91,7 +96,17 @@ func Save(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 	} else if err != nil && !errors.Is(err, repository.ErrZettelNotFound) {
 		return nil, err
 	}
-	if err = zr.Index(ctx, []*model.Zettel{z}, false, z.ID); err != nil {
+	var changes []fs.Change
+	if err != nil || existing.Content != z.Content {
+		before := z.Content
+		if err = z.Parse(stampNote(z, before)); err != nil {
+			return nil, err
+		}
+		if before != z.Content {
+			changes = append(changes, fs.Change{Path: z.Path, Before: []byte(before), After: []byte(z.Content)})
+		}
+	}
+	if err = fs.Apply(changes, func() error { return zr.Index(ctx, []*model.Zettel{z}, false, z.ID) }); err != nil {
 		return nil, err
 	}
 	return z, zr.Get(ctx, z)
@@ -146,4 +161,37 @@ func Sync(zr repository.ZettelRepository) error {
 		return err
 	}
 	return zr.Index(context.Background(), notes, true, "")
+}
+
+func stampNote(z *model.Zettel, content string) string {
+	created := z.CreatedAt.T
+	if created.IsZero() {
+		created = createdFromID(z.ID)
+	}
+	if created.IsZero() {
+		created = createdFromID(strings.TrimSuffix(filepath.Base(z.Path), filepath.Ext(z.Path)))
+	}
+	now := time.Now()
+	if created.IsZero() {
+		created = now
+	}
+	return model.StampMetadata(content, created.Local(), now)
+}
+
+// createdFromID recovers a creation time from timestamp-based note IDs:
+// 20060102150405, 20060102150405-N, or 20060102-monday-daily. IDs are
+// generated in UTC (see isosec). Returns the zero time when the ID has no
+// timestamp (e.g. slug-based IDs from a rebuilt index).
+func createdFromID(id string) time.Time {
+	if len(id) >= 14 {
+		if t, err := time.ParseInLocation("20060102150405", id[:14], time.UTC); err == nil {
+			return t
+		}
+	}
+	if len(id) >= 8 {
+		if t, err := time.ParseInLocation("20060102", id[:8], time.UTC); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/corysell/zet/internal/model"
+	"github.com/gosimple/slug"
 )
 
 // Use one sequence for both histories so two visits in the same millisecond
@@ -48,17 +49,22 @@ func (zr *zettelRepository) Index(ctx context.Context, notes []*model.Zettel, fu
 	var oldSlug string
 	single := !full && len(notes) == 1
 	if single {
-		if err = tx.GetContext(ctx, &oldSlug, "select coalesce((select slug from zettel where id=?), '')", notes[0].ID); err != nil {
+		if err = tx.GetContext(ctx, &oldSlug, "select coalesce((select link_slug from zettel where id=?), '')", notes[0].ID); err != nil {
 			return err
 		}
 	}
 	for _, z := range notes {
-		_, err := tx.ExecContext(ctx, `insert into zettel(id,title,slug,content,type,path)
-  values(?,?,?,?,?,?) on conflict(id) do update set
-  title=excluded.title,slug=excluded.slug,content=excluded.content,type=excluded.type,path=excluded.path
-  where (title,slug,content,type,path) is not
-  (excluded.title,excluded.slug,excluded.content,excluded.type,excluded.path)`,
-			z.ID, z.Title, z.Slug, z.Content, z.Type, z.Path)
+		z.LinkSlug = slug.Make(z.Title)
+		z.Slug, err = uniqueSlug(ctx, tx, z.LinkSlug, z.ID, nil)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `insert into zettel(id,title,slug,link_slug,content,type,path,created_at)
+  values(?,?,?,?,?,?,?,coalesce(?,strftime('%Y-%m-%dT%H:%M:%fZ'))) on conflict(id) do update set
+  title=excluded.title,slug=excluded.slug,link_slug=excluded.link_slug,content=excluded.content,type=excluded.type,path=excluded.path
+  where (title,slug,link_slug,content,type,path) is not
+  (excluded.title,excluded.slug,excluded.link_slug,excluded.content,excluded.type,excluded.path)`,
+			z.ID, z.Title, z.Slug, z.LinkSlug, z.Content, z.Type, z.Path, z.CreatedAt)
 		if err != nil {
 			return err
 		}
@@ -87,14 +93,14 @@ func (zr *zettelRepository) Index(ctx context.Context, notes []*model.Zettel, fu
 	var args []any
 	if single {
 		affected = " where zettel_id=? or zettel_id in (select source from note_ref where slug in (?,?))"
-		args = []any{notes[0].ID, oldSlug, notes[0].Slug}
+		args = []any{notes[0].ID, oldSlug, notes[0].LinkSlug}
 	}
 	if _, err = tx.ExecContext(ctx, "delete from link"+affected, args...); err != nil {
 		return err
 	}
 	// Never pick an arbitrary target when two titles normalize to the same slug.
 	resolve := `insert into link(zettel_id,link_id)
- select r.source,min(t.id) from note_ref r join zettel t on t.slug=r.slug`
+ select r.source,min(t.id) from note_ref r join zettel t on t.link_slug=r.slug`
 	if single {
 		resolve += " where r.source=? or r.source in (select source from note_ref where slug in (?,?))"
 	}

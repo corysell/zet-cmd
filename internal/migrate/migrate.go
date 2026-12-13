@@ -22,5 +22,6 @@ func Up(db *sql.DB) error {
 		return err
 	}
 
-	return goose.Up(db, "sql")
+	// Local 0.4.1 indexes may predate the July unique-slug migration on main.
+	return goose.Up(db, "sql", goose.WithAllowMissing())
 }

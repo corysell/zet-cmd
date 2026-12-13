@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/corysell/zet/internal/model"
 )
 
 func check(t *testing.T, err error) {
@@ -129,5 +132,42 @@ func TestMergeProtection(t *testing.T) {
 		if !strings.Contains(get(t, dst.Path), part) {
 			t.Fatal(part)
 		}
+	}
+}
+
+func TestMetadataSurvivesRebuild(t *testing.T) {
+	zr, c := startup(t)
+	ctx := context.Background()
+	z := createZet(t, zr, "New note")
+	if !strings.Contains(z.Content, "created: ") || !strings.Contains(z.Content, "modified: ") {
+		t.Fatal(z.Content)
+	}
+	path := filepath.Join(c.FleetRoot, "20240102120000.md")
+	raw := "# Older\r\n~~~\r\nmodified: example\r\n~~~\r\ncreated: 2024-01-02 06:00\r\nmodified: 2024-01-03 06:00\r\ntags:\r\n"
+	put(t, path, raw)
+	check(t, Sync(zr))
+	_, err := Save(zr, path)
+	check(t, err)
+	if get(t, path) != raw {
+		t.Fatal("unchanged note modified")
+	}
+	put(t, path, raw+"another line\r\n")
+	_, err = Save(zr, path)
+	check(t, err)
+	p, err := planRename(zr, path, "Updated")
+	check(t, err)
+	check(t, p.apply(zr))
+	p, err = moveNote(zr, path, "permanent")
+	check(t, err)
+	content := get(t, p.result.Path)
+	if !strings.Contains(content, "modified: example\r\n") || strings.Contains(content, "modified: 2024-01-03") || !strings.Contains(content, "created: 2024-01-02 06:00\r\n") {
+		t.Fatal(content)
+	}
+	check(t, zr.Reset(ctx))
+	check(t, Sync(zr))
+	got := &model.Zettel{Path: p.result.Path}
+	check(t, zr.Get(ctx, got))
+	if !got.CreatedAt.T.Equal(time.Date(2024, 1, 2, 6, 0, 0, 0, time.Local)) {
+		t.Fatal(got.CreatedAt)
 	}
 }

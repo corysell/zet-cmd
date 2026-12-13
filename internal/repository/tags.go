@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/corysell/zet/internal/model"
+	"github.com/gosimple/slug"
 )
 
 // Backfill only the existing SQLite cache. Upgrades never modify Markdown.
@@ -17,6 +18,7 @@ func (zr *zettelRepository) Backfill(ctx context.Context) error {
 		return nil
 	}
 	for _, z := range notes {
+		z.Slug = slug.Make(z.Title)
 		z.ParseReferences()
 	}
 	return zr.Index(ctx, notes, false, "")
@@ -34,6 +36,12 @@ func (zr *zettelRepository) Tags(ctx context.Context) ([]TagCount, error) {
 }
 
 func (zr *zettelRepository) Filter(ctx context.Context, query, tag, kind string) ([]*model.Zettel, error) {
+	if query != "" {
+		query = model.FTSQuery(query)
+		if query == "" {
+			return nil, nil
+		}
+	}
 	var notes []*model.Zettel
 	stmt := "select z.* from zettel z"
 	var args []any
@@ -56,10 +64,5 @@ func (zr *zettelRepository) Filter(ctx context.Context, query, tag, kind string)
 		stmt += " order by z.updated_at desc"
 	}
 	err := zr.DB.DB.SelectContext(ctx, &notes, stmt, args...)
-	if err != nil && query != "" && strings.Contains(err.Error(), "SQL logic error") {
-		// Punctuation in ordinary text such as "ospf-cost" may be FTS syntax.
-		args[len(args)-1] = "\"" + strings.ReplaceAll(query, "\"", "\"\"") + "\""
-		err = zr.DB.DB.SelectContext(ctx, &notes, stmt, args...)
-	}
 	return notes, err
 }

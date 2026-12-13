@@ -97,7 +97,7 @@ func brokenIn(ctx context.Context, zr repository.ZettelRepository, scope string)
 	}
 	targets := map[string]int{}
 	for _, z := range notes {
-		targets[z.Slug]++
+		targets[z.LinkSlug]++
 	}
 	var sources []*model.Zettel
 	if scope != "journal" {
@@ -207,7 +207,7 @@ func pickFrom(zettels []*model.Zettel, prompt string) (*model.Zettel, error) {
 		if errors.As(err, &exit) && (exit.ExitCode() == 130 || exit.ExitCode() == 1) {
 			return nil, nil
 		}
-		return nil, err
+		return nil, fmt.Errorf("fzf: %w", err)
 	}
 
 	line, _, _ := strings.Cut(string(out), "\n")

@@ -114,7 +114,7 @@ func planRename(zr repository.ZettelRepository, path, title string) (*editPlan, 
 	if z.Type == "permanent" {
 		dest = filepath.Join(zr.Config().PermanentRoot, next.Slug+".md")
 	}
-	p, err := planUpdate(z, dest, content)
+	p, err := planUpdate(z, dest, stampNote(z, content))
 	if err != nil {
 		return nil, err
 	}

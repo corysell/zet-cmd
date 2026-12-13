@@ -21,6 +21,12 @@ func (s Store) Search(ctx context.Context, query, tag string) ([]*model.Zettel, 
 		tag = strings.ToLower(strings.TrimPrefix(tag, "#"))
 		notes = slices.DeleteFunc(notes, func(z *model.Zettel) bool { return !slices.Contains(z.Tags, tag) })
 	}
+	if query != "" {
+		query = model.FTSQuery(query)
+		if query == "" {
+			return nil, nil
+		}
+	}
 	if query == "" || len(notes) == 0 {
 		return notes, nil
 	}
@@ -45,9 +51,6 @@ func (s Store) Search(ctx context.Context, query, tag string) ([]*model.Zettel, 
 	}
 	const match = "select rowid from entries where entries match ? order by rank,rowid"
 	rows, err := db.QueryContext(ctx, match, query)
-	if err != nil && strings.Contains(err.Error(), "SQL logic error") {
-		rows, err = db.QueryContext(ctx, match, "\""+strings.ReplaceAll(query, "\"", "\"\"")+"\"")
-	}
 	if err != nil {
 		return nil, err
 	}
