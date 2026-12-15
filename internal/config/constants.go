@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/corysell/zet/pkg/fs"
+	"github.com/corysell/zet-cmd/pkg/fs"
 )
 
 // Config holds the resolved paths for the zettelkasten: root, fleet, permanent,

@@ -3,9 +3,9 @@ package sqltest
 import (
 	"testing"
 
-	"github.com/corysell/zet/internal/config"
-	"github.com/corysell/zet/internal/migrate"
-	"github.com/corysell/zet/pkg/database"
+	"github.com/corysell/zet-cmd/internal/config"
+	"github.com/corysell/zet-cmd/internal/migrate"
+	"github.com/corysell/zet-cmd/pkg/database"
 )
 
 // CreateDatabase creates a test database and runs all migrations automatically.

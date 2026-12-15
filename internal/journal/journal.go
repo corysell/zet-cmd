@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/corysell/zet/internal/config"
-	"github.com/corysell/zet/internal/model"
-	"github.com/corysell/zet/pkg/fs"
+	"github.com/corysell/zet-cmd/internal/config"
+	"github.com/corysell/zet-cmd/internal/model"
+	"github.com/corysell/zet-cmd/pkg/fs"
 )
 
 type Store struct {

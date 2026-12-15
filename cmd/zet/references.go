@@ -3,9 +3,9 @@ package main
 import (
 	"fmt"
 
-	"github.com/corysell/zet/internal/model"
-	"github.com/corysell/zet/internal/repository"
-	"github.com/corysell/zet/pkg/fs"
+	"github.com/corysell/zet-cmd/internal/model"
+	"github.com/corysell/zet-cmd/internal/repository"
+	"github.com/corysell/zet-cmd/pkg/fs"
 )
 
 // Use live files, including unindexed external edits. Never redirect references

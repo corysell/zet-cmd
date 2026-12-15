@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/corysell/zet/internal/model"
+	"github.com/corysell/zet-cmd/internal/model"
 	_ "modernc.org/sqlite"
 )
 

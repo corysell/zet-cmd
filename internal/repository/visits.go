@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 
-	"github.com/corysell/zet/internal/model"
+	"github.com/corysell/zet-cmd/internal/model"
 )
 
 // Visit identifies either an indexed note or a journal file by an opaque key.

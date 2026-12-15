@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/corysell/zet/internal/model"
+	"github.com/corysell/zet-cmd/internal/model"
 )
 
 func check(t *testing.T, err error) {

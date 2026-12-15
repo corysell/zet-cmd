@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/corysell/zet/internal/journal"
-	"github.com/corysell/zet/internal/model"
+	"github.com/corysell/zet-cmd/internal/journal"
+	"github.com/corysell/zet-cmd/internal/model"
 	"github.com/urfave/cli/v2"
 )
 

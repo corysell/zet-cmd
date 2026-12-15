@@ -1,4 +1,4 @@
-module github.com/corysell/zet
+module github.com/corysell/zet-cmd
 
 go 1.24.2
 

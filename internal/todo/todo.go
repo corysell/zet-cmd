@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/corysell/zet/pkg/fs"
+	"github.com/corysell/zet-cmd/pkg/fs"
 )
 
 // State represents a todo item's completion status.
