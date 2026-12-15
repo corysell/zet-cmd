@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/corysell/zet/internal/journal"
-	"github.com/corysell/zet/internal/model"
-	"github.com/corysell/zet/internal/repository"
-	"github.com/corysell/zet/pkg/fs"
-	"github.com/corysell/zet/pkg/ui"
+	"github.com/corysell/zet-cmd/internal/journal"
+	"github.com/corysell/zet-cmd/internal/model"
+	"github.com/corysell/zet-cmd/internal/repository"
+	"github.com/corysell/zet-cmd/pkg/fs"
+	"github.com/corysell/zet-cmd/pkg/ui"
 	"github.com/urfave/cli/v2"
 )
 

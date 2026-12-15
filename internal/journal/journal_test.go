@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/corysell/zet/internal/config"
+	"github.com/corysell/zet-cmd/internal/config"
 )
 
 func newStore(t *testing.T) Store {

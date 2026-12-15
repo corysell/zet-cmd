@@ -17,7 +17,7 @@ install-win: build
 
 ## test: run all tests
 test:
-	TEST=true go test ./...
+	go test ./...
 
 ## tidy: update go.sum
 tidy:

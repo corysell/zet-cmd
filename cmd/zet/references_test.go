@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/corysell/zet/internal/model"
+	"github.com/corysell/zet-cmd/internal/model"
 )
 
 func TestIdentityAndRedirects(t *testing.T) {

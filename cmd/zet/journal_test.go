@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/corysell/zet/internal/config"
-	"github.com/corysell/zet/internal/journal"
-	"github.com/corysell/zet/internal/test/sqltest"
+	"github.com/corysell/zet-cmd/internal/config"
+	"github.com/corysell/zet-cmd/internal/journal"
+	"github.com/corysell/zet-cmd/internal/test/sqltest"
 	"github.com/urfave/cli/v2"
 )
 

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/corysell/zet/internal/model"
-	"github.com/corysell/zet/pkg/fs"
+	"github.com/corysell/zet-cmd/internal/model"
+	"github.com/corysell/zet-cmd/pkg/fs"
 )
 
 // Only accept names produced by the old daily command, including the actual

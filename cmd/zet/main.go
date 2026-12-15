@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/corysell/zet/internal/config"
-	"github.com/corysell/zet/internal/migrate"
-	"github.com/corysell/zet/internal/repository"
-	"github.com/corysell/zet/pkg/database"
-	"github.com/corysell/zet/pkg/fs"
-	"github.com/corysell/zet/pkg/ui"
+	"github.com/corysell/zet-cmd/internal/config"
+	"github.com/corysell/zet-cmd/internal/migrate"
+	"github.com/corysell/zet-cmd/internal/repository"
+	"github.com/corysell/zet-cmd/pkg/database"
+	"github.com/corysell/zet-cmd/pkg/fs"
+	"github.com/corysell/zet-cmd/pkg/ui"
 	"github.com/urfave/cli/v2"
 )
 

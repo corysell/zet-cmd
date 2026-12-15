@@ -1,4 +1,6 @@
-# zet
+# zet-cmd
+
+`zet-cmd` is the project and repository. It installs a single command, `zet`, which every example below uses.
 
 A terminal Zettelkasten for Windows, macOS, and Linux. Capture an idea in a **fleet** note, turn it into a **permanent** note when it's ready, or write about your day in the **journal**. Everything you write lives in Markdown. SQLite powers local search, links, and history.
 
@@ -8,12 +10,23 @@ A terminal Zettelkasten for Windows, macOS, and Linux. Capture an idea in a **fl
 
 Use Go 1.24.2 or later. The build uses pure Go and needs no C compiler.
 
+Install the latest `main` directly with Go:
+
+```sh
+go install github.com/corysell/zet-cmd/cmd/zet@latest
+zet --version
+```
+
+Or build from a clone:
+
 ```sh
 git clone https://github.com/corysell/zet-cmd.git
 cd zet-cmd
 go install ./cmd/zet
 zet --version
 ```
+
+Either way the binary is named `zet`.
 
 If your shell can't find `zet`, add the directory from `go env GOBIN` to your `PATH`. If that setting is empty, use the `bin` directory under `go env GOPATH`, usually `~/go/bin`.
 

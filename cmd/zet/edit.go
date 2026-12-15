@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/corysell/zet/internal/model"
-	"github.com/corysell/zet/internal/repository"
-	"github.com/corysell/zet/pkg/fs"
+	"github.com/corysell/zet-cmd/internal/model"
+	"github.com/corysell/zet-cmd/internal/repository"
+	"github.com/corysell/zet-cmd/pkg/fs"
 )
 
 type editPlan struct {
