@@ -40,8 +40,14 @@ func NewDatabase(opts NewDatabaseOptions) *Database {
 		opts.Log = log.New(io.Discard, "", 0)
 	}
 
-	// modernc.org/sqlite uses _pragma= style params
-	opts.URL += "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	// modernc.org/sqlite uses _pragma= style params, applied in order.
+	// busy_timeout goes first so that switching to WAL on a fresh database
+	// waits for another process instead of failing with SQLITE_BUSY.
+	// _txlock=immediate makes every write transaction take the write lock at
+	// BEGIN, where busy_timeout applies. With the default deferred mode a
+	// transaction that reads and then writes fails at once with SQLITE_BUSY
+	// when another process wrote in between, and busy_timeout never helps.
+	opts.URL += "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_txlock=immediate"
 
 	return &Database{
 		url:                   opts.URL,
