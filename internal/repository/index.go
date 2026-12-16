@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/corysell/zet-cmd/internal/model"
 	"github.com/gosimple/slug"
@@ -34,15 +35,33 @@ func (zr *zettelRepository) Index(ctx context.Context, notes []*model.Zettel, fu
 		live[z.ID] = z.Path
 	}
 	if full {
-		var ids []string
-		if err := tx.SelectContext(ctx, &ids, "select id from zettel"); err != nil {
+		// The snapshot in notes was taken before this transaction, so another
+		// zet process may have created a note since. Its row is not in the
+		// snapshot but its file exists; deleting it would drop the note from
+		// the index (and its history by cascade) until the next sync. Only
+		// delete rows whose file is gone, or whose path the snapshot now
+		// assigns to a different ID. The write lock is held from BEGIN
+		// (_txlock=immediate), so no other zet can add a row meanwhile.
+		claimed := make(map[string]bool, len(notes))
+		for _, z := range notes {
+			claimed[z.Path] = true
+		}
+		var rows []struct {
+			ID   string `db:"id"`
+			Path string `db:"path"`
+		}
+		if err := tx.SelectContext(ctx, &rows, "select id, path from zettel"); err != nil {
 			return err
 		}
-		for _, id := range ids {
-			if _, ok := live[id]; !ok {
-				if _, err := tx.ExecContext(ctx, "delete from zettel where id=?", id); err != nil {
-					return err
-				}
+		for _, r := range rows {
+			if _, ok := live[r.ID]; ok {
+				continue
+			}
+			if !claimed[r.Path] && isFile(r.Path) {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "delete from zettel where id=?", r.ID); err != nil {
+				return err
 			}
 		}
 	}
@@ -114,4 +133,9 @@ func (zr *zettelRepository) Index(ctx context.Context, notes []*model.Zettel, fu
 		}
 	}
 	return tx.Commit()
+}
+
+func isFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }
