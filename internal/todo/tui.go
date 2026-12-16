@@ -134,6 +134,17 @@ func (m *model) currentItem() (*Project, *Item, bool) {
 	return proj, proj.Items[r.itemIdx], true
 }
 
+// focus puts the cursor on item's row, since block moves can shift rows by
+// more than one.
+func (m *model) focus(item *Item) {
+	for i, r := range m.rows {
+		if r.kind == kindItem && m.file.Projects[r.projIdx].Items[r.itemIdx] == item {
+			m.cursor = i
+			return
+		}
+	}
+}
+
 func (m *model) currentProjIdx() int {
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		return m.rows[m.cursor].projIdx
@@ -241,22 +252,18 @@ func (m *model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// ── Reorder items within a project ────────────────────────────────────
 	case "K", "shift+up": // move item up
 		if r.kind == kindItem {
-			proj := m.file.Projects[r.projIdx]
-			idx := r.itemIdx
-			if idx > 0 {
-				proj.Items[idx], proj.Items[idx-1] = proj.Items[idx-1], proj.Items[idx]
+			item := m.file.Projects[r.projIdx].Items[r.itemIdx]
+			if m.file.MoveUp(item) {
 				m.rebuild()
-				m.cursor--
+				m.focus(item)
 			}
 		}
 	case "J", "shift+down": // move item down
 		if r.kind == kindItem {
-			proj := m.file.Projects[r.projIdx]
-			idx := r.itemIdx
-			if idx < len(proj.Items)-1 {
-				proj.Items[idx], proj.Items[idx+1] = proj.Items[idx+1], proj.Items[idx]
+			item := m.file.Projects[r.projIdx].Items[r.itemIdx]
+			if m.file.MoveDown(item) {
 				m.rebuild()
-				m.cursor++
+				m.focus(item)
 			}
 		}
 
@@ -295,43 +302,18 @@ func (m *model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// ── Archive all done items ─────────────────────────────────────────────
 	case "A":
-		var archive *Project
-		for _, p := range m.file.Projects {
-			if p.Name == "Archive" {
-				archive = p
-				break
-			}
-		}
-		if archive == nil {
-			archive = &Project{Name: "Archive"}
-			m.file.Projects = append(m.file.Projects, archive)
-		}
-		for _, proj := range m.file.Projects {
-			if proj == archive {
-				continue
-			}
-			var keep []*Item
-			for _, item := range proj.Items {
-				if item.State == Done {
-					archive.Items = append(archive.Items, item)
-				} else {
-					keep = append(keep, item)
-				}
-			}
-			proj.Items = keep
-		}
+		m.file.ArchiveDone()
+		m.collapsed = make(map[int]bool) // project indexes may have shifted
 		m.rebuild()
 
 	// ── Delete item or project ────────────────────────────────────────────
 	case "D", "shift+d":
 		if r.kind == kindItem {
-			proj := m.file.Projects[r.projIdx]
-			proj.Items = append(proj.Items[:r.itemIdx], proj.Items[r.itemIdx+1:]...)
+			m.file.DeleteItem(m.file.Projects[r.projIdx].Items[r.itemIdx])
 			m.rebuild()
 		} else if r.kind == kindProject && len(m.file.Projects) > 1 {
-			pi := r.projIdx
-			m.file.Projects = append(m.file.Projects[:pi], m.file.Projects[pi+1:]...)
-			delete(m.collapsed, pi)
+			m.file.DeleteProject(m.file.Projects[r.projIdx])
+			m.collapsed = make(map[int]bool) // project indexes shifted
 			m.rebuild()
 		}
 	}
@@ -345,7 +327,7 @@ func (m *model) updateEdit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if text != "" {
 			r := m.rows[m.cursor]
 			if m.editingProject {
-				m.file.Projects[r.projIdx].Name = text
+				m.file.RenameProject(m.file.Projects[r.projIdx], text)
 			} else {
 				m.file.Projects[r.projIdx].Items[r.itemIdx].Text = text
 			}
@@ -368,19 +350,14 @@ func (m *model) updateAddItem(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyEnter:
 		text := strings.TrimSpace(m.input.Value())
 		if text != "" {
-			item := &Item{Text: text, State: Pending}
-			pi := m.currentProjIdx()
-			ii := m.currentItemIdx()
-			proj := m.file.Projects[pi]
-			insertAt := ii + 1
-			if ii < 0 {
-				insertAt = 0
+			var after *Item
+			proj := m.file.Projects[m.currentProjIdx()]
+			if ii := m.currentItemIdx(); ii >= 0 {
+				after = proj.Items[ii]
 			}
-			newItems := make([]*Item, len(proj.Items)+1)
-			copy(newItems, proj.Items[:insertAt])
-			newItems[insertAt] = item
-			copy(newItems[insertAt+1:], proj.Items[insertAt:])
-			proj.Items = newItems
+			item := m.file.AddItem(proj, after, text)
+			m.rebuild()
+			m.focus(item)
 		}
 		m.mode = modeNormal
 		m.input.Blur()
@@ -401,20 +378,8 @@ func (m *model) updateAddProject(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyEnter:
 		name := strings.TrimSpace(m.input.Value())
 		if name != "" {
-			proj := &Project{Name: name}
-			archiveIdx := -1
-			for i, p := range m.file.Projects {
-				if p.Name == "Archive" {
-					archiveIdx = i
-					break
-				}
-			}
-			if archiveIdx >= 0 {
-				tail := append([]*Project{proj}, m.file.Projects[archiveIdx:]...)
-				m.file.Projects = append(m.file.Projects[:archiveIdx], tail...)
-			} else {
-				m.file.Projects = append(m.file.Projects, proj)
-			}
+			m.file.AddProject(name)
+			m.collapsed = make(map[int]bool) // project indexes may have shifted
 		}
 		m.mode = modeNormal
 		m.input.Blur()
@@ -443,11 +408,8 @@ func (m *model) updateMove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		r := m.rows[m.cursor]
 		if r.kind == kindItem {
-			src := m.file.Projects[r.projIdx]
-			dst := m.file.Projects[m.moveProjCur]
-			item := src.Items[r.itemIdx]
-			src.Items = append(src.Items[:r.itemIdx], src.Items[r.itemIdx+1:]...)
-			dst.Items = append(dst.Items, item)
+			item := m.file.Projects[r.projIdx].Items[r.itemIdx]
+			m.file.MoveToProject(item, m.file.Projects[m.moveProjCur])
 			m.rebuild()
 		}
 		m.mode = modeNormal
@@ -561,12 +523,15 @@ func (m *model) renderRow(r row, selected bool, w int) string {
 		renderedTags = styleTag.Render(tags)
 	}
 
-	line := cur + "  " + marker + " " + renderedText
+	// Nested tasks are shown indented so the hierarchy kept in the file is
+	// visible here too.
+	depth := strings.Repeat("  ", m.file.depth(item))
+	line := cur + "  " + depth + marker + " " + renderedText
 	if tags != "" {
 		line += "  " + renderedTags
 	}
 	if selected {
-		plain := "      " + "[ ] " + text
+		plain := "      " + depth + "[ ] " + text
 		if tags != "" {
 			plain += "  " + tags
 		}
