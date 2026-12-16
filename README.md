@@ -8,7 +8,7 @@ A terminal Zettelkasten for Windows, macOS, and Linux. Capture an idea in a **fl
 
 ## Install
 
-Use Go 1.24.2 or later. The build uses pure Go and needs no C compiler.
+Use Go 1.26 or later. The build uses pure Go and needs no C compiler.
 
 Install the latest `main` directly with Go:
 
