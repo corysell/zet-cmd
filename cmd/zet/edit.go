@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/corysell/zet-cmd/internal/model"
 	"github.com/corysell/zet-cmd/internal/repository"
@@ -17,6 +18,7 @@ import (
 type editPlan struct {
 	result  *model.Zettel
 	changes []fs.Change
+	draft   string // merge only: file holding the user's edited text
 }
 
 func (p *editPlan) paths() []string {
@@ -142,47 +144,82 @@ func planMerge(zr repository.ZettelRepository, sourcePath, destPath string, edit
 		return nil, errors.New("cannot merge a note into itself")
 	}
 	merged := dst.Content + "\n\n---\n\n<!-- merged from: " + filepath.Base(src.Path) + " -->\n\n" + model.WithoutID(src.Content)
-	tmp, err := os.CreateTemp("", "zet-merge-*.md")
+	// The draft lives in the notes root, not the shared temp dir, so a
+	// failed merge leaves the user's text somewhere durable and private
+	// (0600). Its dot name keeps it out of sync, which only reads fleet/
+	// and permanent/, and out of the automatic Git commits.
+	tmp, err := os.CreateTemp(zr.Config().Root, ".zet-merge-"+time.Now().Format("20060102-150405")+"-*.md")
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(tmp.Name())
+	draft := tmp.Name()
 	_, err = tmp.WriteString(merged)
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
+		os.Remove(draft)
 		return nil, err
 	}
-	before, err := os.Stat(tmp.Name())
+	before, err := os.Stat(draft)
 	if err != nil {
+		os.Remove(draft)
 		return nil, err
 	}
-	if err = editor(tmp.Name()); err != nil {
-		return nil, err
+	// From here on the draft may hold the user's work: every error path
+	// keeps it and says where it is. It is only removed when there is
+	// nothing to lose (unchanged or emptied) or after a successful apply.
+	if err = editor(draft); err != nil {
+		return nil, keptDraft(draft, err)
 	}
-	data, err := os.ReadFile(tmp.Name())
+	data, err := os.ReadFile(draft)
 	if err != nil {
-		return nil, err
+		return nil, keptDraft(draft, err)
 	}
-	after, err := os.Stat(tmp.Name())
+	after, err := os.Stat(draft)
 	if err != nil {
-		return nil, err
+		return nil, keptDraft(draft, err)
 	}
 	if bytes.Equal(data, []byte(merged)) && before.ModTime() == after.ModTime() && os.SameFile(before, after) {
+		os.Remove(draft)
 		return nil, nil
 	}
 	if strings.TrimSpace(model.WithoutID(string(data))) == "" {
+		os.Remove(draft)
 		return nil, errors.New("empty merge")
 	}
 	p, err := planUpdate(dst, dst.Path, string(data))
 	if err != nil {
-		return nil, err
+		return nil, keptDraft(draft, err)
 	}
 	if err := p.redirect(zr, src, dst); err != nil {
-		return nil, err
+		return nil, keptDraft(draft, err)
 	}
 	p.changes = append(p.changes, fs.Change{Path: src.Path, Before: []byte(src.Content)})
+	p.draft = draft
+	return p, nil
+}
+
+// keptDraft wraps a merge failure with the location of the user's text.
+func keptDraft(draft string, err error) error {
+	return fmt.Errorf("%w (your merged text was kept at %s)", err, draft)
+}
+
+// mergeNotes runs the whole merge: edit, plan, apply. The draft file is
+// deleted only once the merge has been written and indexed.
+func mergeNotes(zr repository.ZettelRepository, sourcePath, destPath string, editor func(string) error) (*editPlan, error) {
+	p, err := planMerge(zr, sourcePath, destPath, editor)
+	if err != nil || p == nil {
+		return p, err
+	}
+	if err := p.apply(zr); err != nil {
+		return nil, keptDraft(p.draft, err)
+	}
+	// The merge is already written, so a leftover draft is only clutter;
+	// warn rather than fail and skip the Git commit.
+	if err := os.Remove(p.draft); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "merged, but could not remove draft %s: %v\n", p.draft, err)
+	}
 	return p, nil
 }
 

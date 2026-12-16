@@ -375,17 +375,13 @@ func main() {
 						return fmt.Errorf("merge: source and destination cannot be the same note")
 					}
 
-					plan, err := planMerge(zr, sourcePath, destPath, fs.Editor)
+					plan, err := mergeNotes(zr, sourcePath, destPath, fs.Editor)
 					if err != nil {
 						return fmt.Errorf("merge: %w", err)
 					}
 					if plan == nil {
 						ui.PrintInfo("merge cancelled — no changes made")
 						return nil
-					}
-
-					if err := plan.apply(zr); err != nil {
-						return fmt.Errorf("merge: %w", err)
 					}
 					if err := fs.GitCommit(cfg.Root, "zet: merge into "+destPath, plan.paths()...); err != nil {
 						return err
