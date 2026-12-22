@@ -13,6 +13,7 @@ import (
 	"github.com/corysell/zet-cmd/internal/model"
 	"github.com/corysell/zet-cmd/internal/repository"
 	"github.com/corysell/zet-cmd/pkg/fs"
+	"github.com/corysell/zet-cmd/pkg/ui"
 )
 
 func create(zr repository.ZettelRepository, filename, title string) (*model.Zettel, error) {
@@ -59,9 +60,25 @@ func Quick(zr repository.ZettelRepository, title string) (*model.Zettel, error) 
 	return New(zr, title)
 }
 
+// notePath makes path absolute and spells it as the index does, so that
+// "FLEET/x.md" on Windows or a symlinked notes folder finds the same note.
+func notePath(zr repository.ZettelRepository, path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	cfg := zr.Config()
+	for _, root := range []string{cfg.FleetRoot, cfg.PermanentRoot, cfg.JournalRoot} {
+		if fs.SameDir(filepath.Dir(path), root) {
+			return fs.Canonical(path, root), nil
+		}
+	}
+	return path, nil
+}
+
 // Read the current Markdown from disk. Prefer embedded identity and fall back to the index for legacy files.
 func readNote(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
-	path, err := filepath.Abs(path)
+	path, err := notePath(zr, path)
 	if err != nil {
 		return nil, err
 	}
@@ -102,6 +119,7 @@ func Save(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 		if err = z.Parse(stampNote(z, before)); err != nil {
 			return nil, err
 		}
+		z.UpdatedAt.T = time.Now()
 		if before != z.Content {
 			changes = append(changes, fs.Change{Path: z.Path, Before: []byte(before), After: []byte(z.Content)})
 		}
@@ -112,27 +130,38 @@ func Save(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 	return z, zr.Get(ctx, z)
 }
 
-func collection(zr repository.ZettelRepository) ([]*model.Zettel, error) {
+// collection reads every note from disk. A file whose content is not a note,
+// such as an empty one, is returned in skipped so that it cannot block work on
+// all the others. Its Content is set, and the index keeps its previous row.
+func collection(zr repository.ZettelRepository) (notes, skipped []*model.Zettel, err error) {
 	cfg := zr.Config()
 	existing, err := zr.ListAll(context.Background())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byPath := map[string]string{}
 	for _, z := range existing {
 		byPath[z.Path] = z.ID
 	}
-	var notes []*model.Zettel
 	used := map[string]bool{}
 	for _, root := range []string{cfg.FleetRoot, cfg.PermanentRoot} {
 		paths, err := fs.List(root)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, path := range paths {
 			z := &model.Zettel{Path: path}
-			if err = z.Read(cfg); err != nil {
-				return nil, err
+			err := z.Read(cfg)
+			var invalid *model.InvalidNoteError
+			if errors.As(err, &invalid) {
+				skipped = append(skipped, z)
+				if id := byPath[path]; id != "" {
+					used[id] = true
+				}
+				continue
+			}
+			if err != nil {
+				return nil, nil, err
 			}
 			if z.HasID {
 				used[z.ID] = true
@@ -152,14 +181,24 @@ func collection(zr repository.ZettelRepository) ([]*model.Zettel, error) {
 		}
 		used[z.ID] = true
 	}
-	return notes, nil
+	return notes, skipped, nil
+}
+
+func warnSkipped(skipped []*model.Zettel) {
+	for _, z := range skipped {
+		// Parsing again is the simplest way to recover the reason.
+		if err := z.Parse(z.Content); err != nil {
+			ui.PrintWarning(fmt.Sprintf("skipped: %v", err))
+		}
+	}
 }
 
 func Sync(zr repository.ZettelRepository) error {
-	notes, err := collection(zr)
+	notes, skipped, err := collection(zr)
 	if err != nil {
 		return err
 	}
+	warnSkipped(skipped)
 	return zr.Index(context.Background(), notes, true, "")
 }
 
@@ -180,7 +219,7 @@ func stampNote(z *model.Zettel, content string) string {
 
 // createdFromID recovers a creation time from timestamp-based note IDs:
 // 20060102150405, 20060102150405-N, or 20060102-monday-daily. IDs are
-// generated in UTC (see isosec). Returns the zero time when the ID has no
+// generated in UTC (see New). Returns the zero time when the ID has no
 // timestamp (e.g. slug-based IDs from a rebuilt index).
 func createdFromID(id string) time.Time {
 	if len(id) >= 14 {

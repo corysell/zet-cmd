@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -10,96 +10,68 @@ import (
 	"github.com/corysell/zet-cmd/internal/model"
 	"github.com/corysell/zet-cmd/internal/repository"
 	"github.com/corysell/zet-cmd/internal/test/sqltest"
-	"github.com/muxit-studio/test/assert"
-	"github.com/muxit-studio/test/require"
 )
 
-func TestNewZet(t *testing.T) {
+// TestMain doubles as the zet binary, so tests can run whole commands and Git
+// can call back into the merge driver.
+func TestMain(m *testing.M) {
+	if os.Getenv("ZET_TEST_MAIN") != "" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
 
-	t.Run("create zettels -> linking -> fetching links", func(t *testing.T) {
-
-		zr, _ := startup(t)
-
-		z1 := createZet(t, zr, "A title one")
-		z2 := createZet(t, zr, "A title two")
-		z3 := createZet(t, zr, "A title three")
-		z3.WriteLine(fmt.Sprintf("This zet is linked to [[%s]]", z1.Slug))
-		z3.WriteLine(fmt.Sprintf("This zet is linked to [[%s]]", z2.Slug))
-
-		z3 = saveZet(t, zr, z3)
-		require.Equal(t, len(z3.Links), 2, "z3.Links != 2")
-
-		ids := strings.Join([]string{z3.Links[0].ID, z3.Links[1].ID}, " ")
-		assert.Equal(t, strings.Contains(ids, z1.ID), true, "z1.ID not found in z3.Links")
-		assert.Equal(t, strings.Contains(ids, z2.ID), true, "z2.ID not found in z3.Links")
-	})
-
-	t.Run("create zettels with fs with links -> sync -> fetching links", func(t *testing.T) {
-
-		zr, _ := startup(t)
-
-		z1 := createZet(t, zr, "A title one")
-		z2 := createZet(t, zr, "A title two")
-		z3 := createZet(t, zr, "A title three")
-		z3.WriteLine(fmt.Sprintf("This zet is linked to [[%s]]", z1.Slug))
-		z3.WriteLine(fmt.Sprintf("This zet is linked to [[%s]]", z2.Slug))
-
-		z3 = saveZet(t, zr, z3)
-
-		err := zr.Reset(context.Background())
-		require.Equal(t, err, nil, "failed to reset database")
-
-		err = Sync(zr)
-		require.Equal(t, err, nil, "failed to sync")
-
-		err = zr.Get(context.Background(), z3)
-		require.Equal(t, err, nil, "failed to fetch z3")
-		require.Equal(t, len(z3.Links), 2, "z3.Links != 2")
-
-		ids := map[string]bool{z3.Links[0].ID: true, z3.Links[1].ID: true}
-		if !ids[z1.ID] || !ids[z2.ID] {
-			t.Fatal("missing link after sync")
+func TestLinksSurviveRebuild(t *testing.T) {
+	zr, _ := startup(t)
+	one, two := createZet(t, zr, "A title one"), createZet(t, zr, "A title two")
+	three := createZet(t, zr, "A title three")
+	put(t, three.Path, three.Content+"\nSee [["+one.Slug+"]]\nand [["+two.Slug+"]]")
+	three, err := Save(zr, three.Path)
+	check(t, err)
+	for range 2 {
+		if len(three.Links) != 2 || strings.Count(three.Links[0].ID+" "+three.Links[1].ID, one.ID) != 1 || strings.Count(three.Links[0].ID+" "+three.Links[1].ID, two.ID) != 1 {
+			t.Fatal(three.Links)
 		}
-	})
+		wipe(t, zr)
+		check(t, Sync(zr))
+		three = &model.Zettel{ID: three.ID}
+		check(t, zr.Get(context.Background(), three))
+	}
+}
 
-	t.Run("create zettels with fs with links -> save -> history", func(t *testing.T) {
-
-		zr, _ := startup(t)
-
-		z1 := createZet(t, zr, "A title one")
-		z2 := createZet(t, zr, "A title two")
-		z3 := createZet(t, zr, "A title three")
-
-		assert.Equal(t, InsertHistory(zr, z1), nil, "failed to insert history")
-		assert.Equal(t, InsertHistory(zr, z2), nil, "failed to insert history")
-		assert.Equal(t, InsertHistory(zr, z3), nil, "failed to insert history")
-
-		history, err := History(zr)
-		require.Equal(t, err, nil, "failed to get history")
-
-		assert.Equal(t, len(history), 3, "history != 3")
-		// History is ordered by updated_at DESC — most recently inserted is first.
-		assert.Equal(t, history[0].Title, "A title three", "history[0].Title != 'A title three'")
-		assert.Equal(t, history[1].Title, "A title two", "history[1].Title != 'A title two'")
-		assert.Equal(t, history[2].Title, "A title one", "history[2].Title != 'A title one'")
-	})
+func TestHistoryOrder(t *testing.T) {
+	zr, _ := startup(t)
+	for _, title := range []string{"one", "two", "three"} {
+		createZet(t, zr, title)
+	}
+	history, err := History(zr)
+	check(t, err)
+	var titles []string
+	for _, z := range history {
+		titles = append(titles, z.Title)
+	}
+	if got := strings.Join(titles, " "); got != "three two one" {
+		t.Fatal(got)
+	}
 }
 
 func startup(t *testing.T) (repository.ZettelRepository, *config.Config) {
 	cfg := config.NewWithPath(t.TempDir())
 	db := sqltest.CreateDatabase(t, cfg)
-	zr := repository.NewZettelRepository(db, cfg)
-	return zr, cfg
+	return repository.NewZettelRepository(db, cfg), cfg
 }
 
 func createZet(t *testing.T, zr repository.ZettelRepository, title string) *model.Zettel {
+	t.Helper()
 	zet, err := New(zr, title)
-	require.Equal(t, err, nil, "failed to create zettel")
+	check(t, err)
 	return zet
 }
 
-func saveZet(t *testing.T, zr repository.ZettelRepository, zet *model.Zettel) *model.Zettel {
-	zettel, err := Save(zr, zet.Path)
-	require.Equal(t, err, nil, "failed to save zettel")
-	return zettel
+// wipe empties the index, as if .zet.db had been deleted.
+func wipe(t *testing.T, zr repository.ZettelRepository) {
+	t.Helper()
+	_, err := sqltest.CreateDatabase(t, zr.Config()).DB.Exec("delete from zettel")
+	check(t, err)
 }

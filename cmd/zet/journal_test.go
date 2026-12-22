@@ -56,7 +56,10 @@ func TestJournalIsolation(t *testing.T) {
 	s, err := journal.New(cfg)
 	check(t, err)
 	now := time.Now()
-	check(t, s.WithLock(func() error { return s.Visit(now, now, "privateword [[coffee|morning]] #secret #todo", nil) }))
+	check(t, s.WithLock(func() error {
+		_, err := s.Visit(now, now, "privateword [[coffee|morning]] #secret #todo", nil)
+		return err
+	}))
 	check(t, Sync(zr))
 	for scope, want := range map[string]int{"": 0, "fleet": 0, "permanent": 0, "journal": 1, "all": 1} {
 		found, err := searchScope(ctx, zr, "privateword", "secret", scope)
@@ -114,7 +117,7 @@ func TestJournalMigration(t *testing.T) {
 		t.Fatal("preview wrote a file")
 	}
 	check(t, os.MkdirAll(s.Root, 0700))
-	if err = s.Visit(now, now, "duplicate", nil); err == nil {
+	if _, err = s.Visit(now, now, "duplicate", nil); err == nil {
 		t.Fatal("created duplicate")
 	}
 	put(t, s.Path(now), "# Conflict")
@@ -134,7 +137,7 @@ func TestJournalMigration(t *testing.T) {
 	if get(t, other) != "# Not a valid daily name" {
 		t.Fatal(other)
 	}
-	notes, err := Search(zr, "privateword")
+	notes, err := zr.Filter(context.Background(), "privateword", "", "")
 	check(t, err)
 	history, err := History(zr)
 	check(t, err)
@@ -166,7 +169,7 @@ func TestReminder(t *testing.T) {
 	s, err := journal.New(cfg)
 	check(t, err)
 	tomorrow := now.AddDate(0, 0, 1)
-	check(t, s.WithLock(func() error { return s.Visit(tomorrow, tomorrow, "already written", nil) }))
+	check(t, s.WithLock(func() error { _, err := s.Visit(tomorrow, tomorrow, "already written", nil); return err }))
 	journalReminder(cfg, db, tomorrow)
 	if day() != "2026-01-02" {
 		t.Fatal("prompted after writing")

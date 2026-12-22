@@ -49,7 +49,7 @@ func openEntry(zr repository.ZettelRepository, arg string, editor func(string) e
 		}
 		arg = selected.Path
 	}
-	path, err := filepath.Abs(arg)
+	path, err := notePath(zr, arg)
 	if err != nil {
 		return err
 	}
@@ -69,16 +69,22 @@ func openEntry(zr repository.ZettelRepository, arg string, editor func(string) e
 
 func visitJournal(zr repository.ZettelRepository, s journal.Store, day, now time.Time, text string, editor func(string) error, existingOnly bool) error {
 	path := s.Path(day)
-	err := s.WithLock(func() error {
+	written := false
+	err := s.WithLock(func() (err error) {
 		if existingOnly {
 			if _, err := s.Read(path); err != nil {
 				return err
 			}
 		}
-		return s.Visit(day, now, text, editor)
+		written, err = s.Visit(day, now, text, editor)
+		return err
 	})
 	if err != nil {
 		return err
+	}
+	if !written {
+		ui.PrintInfo("nothing written, no entry created")
+		return nil
 	}
 	if err := zr.RecordJournalVisit(context.Background(), journal.FileKey(path)); err != nil {
 		ui.PrintError(fmt.Sprintf("journal saved, could not record visit: %v", err))

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/corysell/zet-cmd/pkg/fs"
 )
@@ -15,13 +16,15 @@ type Config struct {
 	FleetRoot     string
 	PermanentRoot string
 	JournalRoot   string
+	DatabasePath  string
 	DatabaseURL   string
 	TodoFile      string
 }
 
 // New builds a Config from the ZET_PATH environment variable.
 // If ZET_PATH is not set, defaults to ~/zet.
-// The database lives inside the repo as .zet.db.
+// The database lives inside the repo as .zet.db. Nothing is created on disk
+// until Create is called.
 func New() *Config {
 	root := os.Getenv("ZET_PATH")
 
@@ -33,7 +36,7 @@ func New() *Config {
 		root = filepath.Join(home, "zet")
 	}
 
-	cfg := NewWithPath(root)
+	cfg := resolve(root)
 	if journal := os.Getenv("ZET_JOURNAL_PATH"); journal != "" {
 		path, err := filepath.Abs(journal)
 		if err != nil {
@@ -44,32 +47,45 @@ func New() *Config {
 	return cfg
 }
 
-// NewWithPath builds a Config with an explicit root path.
-// Intended for use in tests where ZET_PATH should not be consulted.
+// NewWithPath builds a Config with an explicit root path and creates its
+// directories. Intended for use in tests where ZET_PATH should not be consulted.
 func NewWithPath(root string) *Config {
-	root, err := filepath.Abs(root)
-	if err != nil {
-		panic(err)
-	}
-	cfg := &Config{
-		Root:          root,
-		FleetRoot:     filepath.Join(root, "fleet"),
-		PermanentRoot: filepath.Join(root, "permanent"),
-		JournalRoot:   filepath.Join(root, "journal"),
-		DatabaseURL:   fmt.Sprintf("file:%s", filepath.Join(root, ".zet.db")),
-		TodoFile:      filepath.Join(root, "todo.md"),
-	}
-	if err := cfg.createDirs(); err != nil {
-		panic(fmt.Sprintf("zet: cannot create directories: %v", err))
+	cfg := resolve(root)
+	if err := cfg.Create(); err != nil {
+		panic(fmt.Sprintf("zet: %v", err))
 	}
 	return cfg
 }
 
-func (c *Config) createDirs() error {
+func resolve(root string) *Config {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		panic(err)
+	}
+	db := filepath.Join(root, ".zet.db")
+	return &Config{
+		Root:          root,
+		FleetRoot:     filepath.Join(root, "fleet"),
+		PermanentRoot: filepath.Join(root, "permanent"),
+		JournalRoot:   filepath.Join(root, "journal"),
+		DatabasePath:  db,
+		// SQLite reads this as a URI, where these three are special.
+		DatabaseURL: "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(db),
+		TodoFile:    filepath.Join(root, "todo.md"),
+	}
+}
+
+// Create makes the note directories and a database file only its owner can
+// read, since the index holds the full text of every note. SQLite gives its
+// -wal and -shm files the same permissions.
+func (c *Config) Create() error {
 	for _, dir := range []string{c.Root, c.FleetRoot, c.PermanentRoot} {
 		if err := fs.Mkdir(dir); err != nil {
-			return err
+			return fmt.Errorf("cannot create directories: %w", err)
 		}
+	}
+	if err := fs.Private(c.DatabasePath); err != nil {
+		return fmt.Errorf("cannot create database: %w", err)
 	}
 	return nil
 }

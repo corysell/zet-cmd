@@ -25,7 +25,7 @@ func TestStaleSyncKeepsNewerRows(t *testing.T) {
 	zr, _ := startup(t)
 	old, err := New(zr, "Old note")
 	check(t, err)
-	snapshot, err := collection(zr)
+	snapshot, _, err := collection(zr)
 	check(t, err)
 
 	newer, err := New(zr, "Created after snapshot")
@@ -87,7 +87,7 @@ func TestConcurrentCreateAndSync(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	files, err := collection(repos[0])
+	files, _, err := collection(repos[0])
 	check(t, err)
 	if n := countRows(t, repos[0]); len(files) != workers || n != workers {
 		t.Fatalf("files=%d rows=%d, want %d each", len(files), n, workers)

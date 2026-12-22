@@ -31,10 +31,11 @@ func TestLocalDaysAndAppends(t *testing.T) {
 		if err := s.WithLock(func() error { return nil }); err == nil {
 			t.Fatal("lock was ignored")
 		}
-		if err := s.Visit(now, now, "first #private", nil); err != nil {
+		if _, err := s.Visit(now, now, "first #private", nil); err != nil {
 			return err
 		}
-		return s.Visit(now, now.Add(time.Minute), "second [[coffee|mug]]", nil)
+		_, err := s.Visit(now, now.Add(time.Minute), "second [[coffee|mug]]", nil)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -51,18 +52,37 @@ func TestLocalDaysAndAppends(t *testing.T) {
 		t.Fatal("missing entry")
 	}
 	tomorrow := now.Add(2 * time.Minute)
-	if err := s.WithLock(func() error {
-		return s.Visit(tomorrow, tomorrow, "", func(name string) error {
-			if name != s.Path(tomorrow) {
-				t.Fatal(name)
-			}
-			return nil
-		})
-	}); err != nil {
-		t.Fatal(err)
+	visit := func(editor func(string) error) bool {
+		t.Helper()
+		var written bool
+		if err := s.WithLock(func() (err error) {
+			written, err = s.Visit(tomorrow, tomorrow, "", editor)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return written
 	}
-	if s.Written(tomorrow) {
-		t.Fatal("empty template counted as writing")
+	// Opening a new day and writing nothing must not leave an empty entry.
+	if visit(func(name string) error {
+		if name != s.Path(tomorrow) {
+			t.Fatal(name)
+		}
+		return nil
+	}) {
+		t.Fatal("empty day reported as written")
+	}
+	if _, err := os.Stat(s.Path(tomorrow)); !os.IsNotExist(err) {
+		t.Fatal("empty day kept on disk")
+	}
+	if !visit(func(name string) error {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(name, append(data, "words\n"...), 0600)
+	}) || !s.Written(tomorrow) {
+		t.Fatal("entry lost")
 	}
 	entries, err := s.Entries()
 	if err != nil || len(entries) != 2 || entries[0].ID != "journal-20261214" || len(entries[1].Links) != 1 {
@@ -74,10 +94,11 @@ func TestSearch(t *testing.T) {
 	s := newStore(t)
 	d := time.Date(2024, 2, 29, 12, 45, 0, 0, time.UTC)
 	if err := s.WithLock(func() error {
-		if err := s.Visit(d, d, "Routing #Home", nil); err != nil {
+		if _, err := s.Visit(d, d, "Routing #Home", nil); err != nil {
 			return err
 		}
-		return s.Visit(d.AddDate(0, 0, 1), d, "book-club #books", nil)
+		_, err := s.Visit(d.AddDate(0, 0, 1), d, "book-club #books", nil)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -109,14 +130,14 @@ func TestStoreBoundary(t *testing.T) {
 	if err := os.WriteFile(s.Path(d), []byte("# A\n<!-- zet-id: wrong -->"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Visit(d, d, "do not write", nil); err == nil {
+	if _, err := s.Visit(d, d, "do not write", nil); err == nil {
 		t.Fatal("accepted conflicting ID")
 	}
 	before := "# My journal\r\nold words\r\n"
 	if err := os.WriteFile(s.Path(d), []byte(before), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Visit(d, d, "more", nil); err != nil {
+	if _, err := s.Visit(d, d, "more", nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(s.Path(d))
@@ -124,7 +145,10 @@ func TestStoreBoundary(t *testing.T) {
 		t.Fatal(string(data), err)
 	}
 	failed := errors.New("editor failed")
-	if err := s.WithLock(func() error { return s.Visit(d, d, "", func(string) error { return failed }) }); !errors.Is(err, failed) {
+	if err := s.WithLock(func() error {
+		_, err := s.Visit(d, d, "", func(string) error { return failed })
+		return err
+	}); !errors.Is(err, failed) {
 		t.Fatal(err)
 	}
 	if err := s.WithLock(func() error { return nil }); err != nil {
