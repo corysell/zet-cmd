@@ -31,7 +31,12 @@ func TestUpgradeFrom020(t *testing.T) {
  values ('a','Example','one.md','fleet','obsoleteword','example'),
  ('b','Target','two.md','permanent','target','target');
  update zettel set content='replacement #Legacy [[target|alias]]' where id='a';
- insert into history(zettel_id) values('a');`)
+ drop trigger zettel_updated_timestamp;
+ update zettel set updated_at='2024-01-01T00:00:00.000Z';
+ insert into history(zettel_id) values('a');
+ create trigger zettel_updated_timestamp after update on zettel begin
+  update zettel set updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') where id = old.id;
+ end;`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,13 +53,17 @@ func TestUpgradeFrom020(t *testing.T) {
 	if got, err := zr.Filter(ctx, "replacement", "legacy", "fleet"); err != nil || len(got) != 1 {
 		t.Fatal(got, err)
 	}
-	if got, err := zr.Search(ctx, "obsoleteword"); err != nil || len(got) != 0 {
+	if got, err := zr.Filter(ctx, "obsoleteword", "", ""); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
-	z := &model.Zettel{}
-	if err = zr.LastOpened(ctx, z); err != nil || z.ID != "a" {
-		t.Fatal(z, err)
+	history, err := zr.History(ctx)
+	if err != nil || len(history) != 1 || history[0].ID != "a" {
+		t.Fatal(history, err)
 	}
+	if y := history[0].UpdatedAt.T.Year(); y != 2024 {
+		t.Fatal("upgrade marked an old note as just modified", y)
+	}
+	z := history[0]
 	if err = zr.Get(ctx, z); err != nil || len(z.Links) != 1 || z.Links[0].ID != "b" {
 		t.Fatal(z, err)
 	}

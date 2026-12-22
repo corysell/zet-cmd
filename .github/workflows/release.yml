@@ -1,0 +1,39 @@
+name: Release
+
+# Push a tag such as v0.5.0 to publish binaries.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # Go reads the version from the tag
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        # Build outside the checkout: extra files there mark the version "+dirty".
+        run: |
+          out="$RUNNER_TEMP/dist" && mkdir -p "$out"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            export GOOS="${target%/*}" GOARCH="${target#*/}"
+            ext=""; [ "$GOOS" = windows ] && ext=.exe
+            go build -trimpath -ldflags="-s -w" -o "$out/zet-$GOOS-$GOARCH$ext" ./cmd/zet
+          done
+          cd "$out" && sha256sum zet-* > checksums.txt
+          ./zet-linux-amd64 --version
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" "$RUNNER_TEMP"/dist/* --verify-tag --generate-notes

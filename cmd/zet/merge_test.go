@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -50,15 +51,17 @@ func TestMergeKeepsDraftOnFailure(t *testing.T) {
 	dst, err := New(zr, "Destination")
 	check(t, err)
 
-	// An untitled note elsewhere makes the planning step fail, as in the audit.
+	// A second note with the source's title makes the planning step fail, since
+	// links to it would be ambiguous.
 	bad := filepath.Join(cfg.FleetRoot, "imported.md")
-	put(t, bad, "\nno title here")
+	put(t, bad, "# Source")
+	put(t, filepath.Join(cfg.FleetRoot, "linking.md"), "# Linking\n[[source]]")
 	_, err = mergeNotes(zr, src.Path, dst.Path, appendEdit)
 	draft := draftFrom(t, err)
 	if filepath.Dir(draft) != cfg.Root {
 		t.Fatalf("draft should live in the notes root, got %s", draft)
 	}
-	if info, err := os.Stat(draft); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(draft); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("draft mode: %v %v", info, err)
 	}
 	check(t, os.Remove(bad))

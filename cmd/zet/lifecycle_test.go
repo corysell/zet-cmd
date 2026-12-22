@@ -52,7 +52,7 @@ func TestReconcile(t *testing.T) {
 		t.Fatal(refs)
 	}
 	for query, n := range map[string]int{"blue-tiger": 1, "quokka": 0} {
-		got, err := Search(zr, query)
+		got, err := zr.Filter(context.Background(), query, "", "")
 		check(t, err)
 		if len(got) != n {
 			t.Fatalf("%s: %v", query, got)
@@ -72,9 +72,9 @@ func TestEditGuards(t *testing.T) {
 	zr, c := startup(t)
 	z, err := Quick(zr, "Before")
 	check(t, err)
-	last, err := Last(zr)
+	last, err := recent(context.Background(), zr, "", 1)
 	check(t, err)
-	if last.ID != z.ID {
+	if len(last) != 1 || last[0].ID != z.ID {
 		t.Fatal(last)
 	}
 	put(t, z.Path, "# Before\r\nexternal edit\r\n")
@@ -91,7 +91,8 @@ func TestEditGuards(t *testing.T) {
 	if _, err = moveNote(zr, p.result.Path, "fleet"); err == nil || get(t, other) != "# Unindexed" {
 		t.Fatal("destination overwritten")
 	}
-	put(t, filepath.Join(c.FleetRoot, "invalid.md"), "")
+	// Two files with one ID make indexing fail after the file is gone.
+	put(t, filepath.Join(c.FleetRoot, "copy.md"), get(t, p.result.Path))
 	if _, err = Remove(zr, other); err == nil || get(t, other) != "# Unindexed" {
 		t.Fatal("missing rollback")
 	}
@@ -163,7 +164,7 @@ func TestMetadataSurvivesRebuild(t *testing.T) {
 	if !strings.Contains(content, "modified: example\r\n") || strings.Contains(content, "modified: 2024-01-03") || !strings.Contains(content, "created: 2024-01-02 06:00\r\n") {
 		t.Fatal(content)
 	}
-	check(t, zr.Reset(ctx))
+	wipe(t, zr)
 	check(t, Sync(zr))
 	got := &model.Zettel{Path: p.result.Path}
 	check(t, zr.Get(ctx, got))

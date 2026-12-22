@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,55 +18,22 @@ const DefaultPerms = 0600
 // DefaultDirPerms is the default directory permission mode.
 const DefaultDirPerms = 0700
 
-// Create creates an empty file at path.
-func Create(path string) error {
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	return f.Close()
-}
-
-// Read returns the entire contents of a file as a string.
-func Read(filePath string) (string, error) {
-	b, err := os.ReadFile(filePath)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
-// ReadLines returns each line of a file as a string slice.
-func ReadLines(filePath string) ([]string, error) {
-	file, err := os.Open(filePath)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	var lines []string
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	return lines, scanner.Err()
-}
-
-// Write creates or overwrites a file with the given text.
-func Write(path string, text string) error {
-	f, err := os.OpenFile(path, os.O_TRUNC|os.O_CREATE|os.O_WRONLY, DefaultPerms)
-	if err != nil {
-		return err
-	}
-	if _, err := f.WriteString(text); err != nil {
-		return err
-	}
-	return f.Close()
-}
-
 // Mkdir creates a directory and all parents.
 func Mkdir(path string) error {
 	return os.MkdirAll(path, DefaultDirPerms)
+}
+
+// Private creates path if needed and makes it readable by its owner only.
+// Windows has no such mode; there the file inherits the folder's permissions.
+func Private(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, DefaultPerms)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil || runtime.GOOS == "windows" {
+		return err
+	}
+	return os.Chmod(path, DefaultPerms)
 }
 
 // List returns regular Markdown files in a directory (non-recursive).
@@ -85,42 +51,51 @@ func List(dir string) ([]string, error) {
 	return paths, nil
 }
 
-// Remove deletes a single file.
-func Remove(path string) error { return os.Remove(path) }
-
-// RemoveAll deletes a path and all children.
-func RemoveAll(path string) error { return os.RemoveAll(path) }
-
 // Exists returns true if the path exists on disk.
 func Exists(path string) bool {
 	_, err := os.Stat(path)
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// InsertLine appends a line to the end of a file.
-func InsertLine(path, newLine string) error {
-	lines, err := ReadLines(path)
+// SameDir reports whether two paths name one existing directory, even when
+// they differ in case or go through a symlink.
+func SameDir(a, b string) bool {
+	x, err := os.Stat(a)
 	if err != nil {
-		return err
+		return false
 	}
-	content := strings.Join(lines, "\n") + "\n" + newLine + "\n"
-	return os.WriteFile(path, []byte(content), DefaultPerms)
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
 }
 
-// InsertLineAtIndex inserts a line at the given zero-based line index.
-func InsertLineAtIndex(path, newLine string, index int) error {
-	lines, err := ReadLines(path)
+// Canonical returns path spelled the way the file is listed under root, which
+// is how the index stores it. A path that is not directly inside root, or does
+// not exist, is returned unchanged.
+func Canonical(path, root string) string {
+	info, err := os.Lstat(path)
+	if err != nil || !SameDir(filepath.Dir(path), root) {
+		return path
+	}
+	exact := filepath.Join(root, filepath.Base(path))
+	entries, err := os.ReadDir(root)
 	if err != nil {
-		return err
+		return exact
 	}
-	var content string
-	for i, line := range lines {
-		if i == index {
-			content += newLine + "\n"
+	match := ""
+	for _, e := range entries {
+		if e.Name() == filepath.Base(path) {
+			return exact
 		}
-		content += line + "\n"
+		if strings.EqualFold(e.Name(), filepath.Base(path)) {
+			if other, err := e.Info(); err == nil && os.SameFile(info, other) {
+				match = filepath.Join(root, e.Name())
+			}
+		}
 	}
-	return os.WriteFile(path, []byte(content), DefaultPerms)
+	if match != "" {
+		return match
+	}
+	return exact
 }
 
 // Input prints a prompt and reads a line from stdin.
@@ -137,29 +112,3 @@ func InputConfirm(prompt string) bool {
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes"
 }
-
-// Open opens a path with the OS default application.
-// Uses 'open' on macOS, 'xdg-open' on Linux, 'start' on Windows.
-func Open(path string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		cmd := exec.Command("open", path)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		return cmd.Run()
-	case "windows":
-		// "start" is a cmd.exe builtin, not an executable.
-		cmd := exec.Command("cmd", "/c", "start", "", path)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		return cmd.Run()
-	default:
-		cmd := exec.Command("xdg-open", path)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		return cmd.Run()
-	}
-}
-
-// Move renames a file from oldPath to newPath.
-func Move(oldPath, newPath string) error { return os.Rename(oldPath, newPath) }

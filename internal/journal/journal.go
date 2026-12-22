@@ -68,19 +68,21 @@ func Day(name string) (time.Time, bool) {
 }
 
 // Serialize editor sessions, appends and migrations so that another zet
-// process cannot replace a newer entry with an older copy.
+// process cannot replace a newer entry with an older copy. The system releases
+// the lock if zet is killed, for example by closing its terminal.
 func (s Store) WithLock(fn func() error) error {
 	if err := os.MkdirAll(s.Root, 0700); err != nil {
 		return err
 	}
 	path := filepath.Join(s.Root, ".zet-journal.lock")
-	if err := fs.WriteNew(path, []byte(fmt.Sprint(os.Getpid()))); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("journal busy: %s (remove only if no zet journal session is active)", path)
-		}
+	unlock, err := fs.Lock(path)
+	if errors.Is(err, fs.ErrLocked) {
+		return errors.New("journal busy: it is open in another zet session, close that editor first")
+	}
+	if err != nil {
 		return err
 	}
-	defer os.Remove(path)
+	defer unlock()
 	return fn()
 }
 
@@ -149,10 +151,11 @@ func (s Store) Entries() (entries []*model.Zettel, err error) {
 
 // Visit opens the real file in a blocking editor, or records an entry without
 // invoking an editor. Caller holds the journal lock through the Git commit.
-func (s Store) Visit(day, now time.Time, text string, editor func(string) error) error {
+// It reports false when the editor left a new day empty: no file is kept.
+func (s Store) Visit(day, now time.Time, text string, editor func(string) error) (bool, error) {
 	path := s.Path(day)
 	if fs.Exists(s.legacy(day)) {
-		return fmt.Errorf("a fleet daily note exists for %s, preview migration with zet j --migrate --dry-run", day.Format(time.DateOnly))
+		return false, fmt.Errorf("a fleet daily note exists for %s, preview migration with zet j --migrate --dry-run", day.Format(time.DateOnly))
 	}
 	z, err := read(path, day)
 	var before []byte
@@ -161,11 +164,11 @@ func (s Store) Visit(day, now time.Time, text string, editor func(string) error)
 		content = z.Content
 		before = []byte(content)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return false, err
 	}
 	if text != "" {
 		if strings.TrimSpace(text) == "" {
-			return errors.New("empty journal entry")
+			return false, errors.New("empty journal entry")
 		}
 		newline := "\n"
 		if strings.Contains(content, "\r\n") {
@@ -177,32 +180,38 @@ func (s Store) Visit(day, now time.Time, text string, editor func(string) error)
 	if before == nil || text != "" {
 		content = model.WithID(content, ID(day))
 		if err := (&model.Zettel{Path: path}).Parse(content); err != nil {
-			return err
+			return false, err
 		}
 		if err := write(path, before, content); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if text == "" {
-		if err := editor(path); err != nil {
-			return err
+		editErr := editor(path)
+		if before == nil {
+			if data, err := os.ReadFile(path); err == nil && string(data) == content {
+				return false, errors.Join(editErr, os.Remove(path))
+			}
+		}
+		if editErr != nil {
+			return false, editErr
 		}
 		saved, err := read(path, day)
 		if err != nil {
-			return err
+			return false, err
 		}
 		// Browsing an existing entry, including a legacy file without an ID,
 		// must leave its contents and Git state alone.
 		if before != nil && saved.Content == string(before) {
-			return nil
+			return true, nil
 		}
 		if !saved.HasID {
 			if err := write(path, []byte(saved.Content), model.WithID(saved.Content, ID(day))); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return fs.GitCommit(s.GitRoot, "zet: journal "+day.Format(time.DateOnly), path)
+	return true, fs.GitCommit(s.GitRoot, "zet: journal "+day.Format(time.DateOnly), path)
 }
 
 func write(path string, before []byte, content string) error {

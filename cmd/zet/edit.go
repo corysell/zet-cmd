@@ -31,10 +31,11 @@ func (p *editPlan) paths() []string {
 
 func (p *editPlan) apply(zr repository.ZettelRepository) error {
 	return fs.Apply(p.changes, func() error {
-		notes, err := collection(zr)
+		notes, skipped, err := collection(zr)
 		if err != nil {
 			return err
 		}
+		warnSkipped(skipped)
 		return zr.Index(context.Background(), notes, true, "")
 	})
 }
@@ -188,7 +189,7 @@ func planMerge(zr repository.ZettelRepository, sourcePath, destPath string, edit
 		os.Remove(draft)
 		return nil, errors.New("empty merge")
 	}
-	p, err := planUpdate(dst, dst.Path, string(data))
+	p, err := planUpdate(dst, dst.Path, stampNote(dst, string(data)))
 	if err != nil {
 		return nil, keptDraft(draft, err)
 	}
@@ -225,7 +226,18 @@ func mergeNotes(zr repository.ZettelRepository, sourcePath, destPath string, edi
 
 func Remove(zr repository.ZettelRepository, path string) (*model.Zettel, error) {
 	z, err := readNote(zr, path)
-	if err != nil {
+	var invalid *model.InvalidNoteError
+	if errors.As(err, &invalid) {
+		// Not a usable note, but the user still needs a way to delete it.
+		if path, err = notePath(zr, path); err != nil {
+			return nil, err
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, readErr
+		}
+		z = &model.Zettel{Path: path, Title: filepath.Base(path), Content: string(data)}
+	} else if err != nil {
 		return nil, err
 	}
 	p := editPlan{changes: []fs.Change{{Path: z.Path, Before: []byte(z.Content)}}}

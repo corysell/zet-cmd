@@ -2,6 +2,7 @@ package todo
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -63,7 +64,8 @@ const (
 	modeAddItem
 	modeAddProject
 	modeMove
-	modeEdit // edit item text or project name
+	modeEdit          // edit item text or project name
+	modeDeleteProject // confirm before a whole section goes
 )
 
 // ── Model ────────────────────────────────────────────────────────────────────
@@ -80,11 +82,12 @@ type model struct {
 	editingProject bool         // true when modeEdit targets a project name
 	width          int
 	height         int
+	top            int // first visible line of the list
 }
 
 func newModel(file *File, path string) *model {
 	ti := textinput.New()
-	ti.CharLimit = 200
+	// No CharLimit: it would silently cut a longer item on edit.
 
 	m := &model{
 		file:      file,
@@ -170,7 +173,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		// Leave room for the label; longer text scrolls inside the input.
+		m.input.Width = max(10, msg.Width-20)
 	case tea.KeyMsg:
+		if msg.Type == tea.KeyCtrlC && m.mode != modeNormal {
+			m.mode = modeNormal
+			m.input.Blur()
+			return m, nil
+		}
 		switch m.mode {
 		case modeAddItem:
 			return m.updateAddItem(msg)
@@ -180,6 +190,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateMove(msg)
 		case modeEdit:
 			return m.updateEdit(msg)
+		case modeDeleteProject:
+			return m.updateDeleteProject(msg)
 		default:
 			return m.updateNormal(msg)
 		}
@@ -312,10 +324,18 @@ func (m *model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.file.DeleteItem(m.file.Projects[r.projIdx].Items[r.itemIdx])
 			m.rebuild()
 		} else if r.kind == kindProject && len(m.file.Projects) > 1 {
-			m.file.DeleteProject(m.file.Projects[r.projIdx])
-			m.collapsed = make(map[int]bool) // project indexes shifted
-			m.rebuild()
+			m.mode = modeDeleteProject
 		}
+	}
+	return m, nil
+}
+
+func (m *model) updateDeleteProject(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.mode = modeNormal
+	if msg.String() == "y" || msg.String() == "Y" {
+		m.file.DeleteProject(m.file.Projects[m.currentProjIdx()])
+		m.collapsed = make(map[int]bool) // project indexes shifted
+		m.rebuild()
 	}
 	return m, nil
 }
@@ -428,49 +448,65 @@ func (m *model) View() string {
 	w := m.width
 	rule := styleBorder.Render(strings.Repeat("─", w))
 
-	var out strings.Builder
-
-	out.WriteString("\n")
 	pending, done := m.counts()
-	out.WriteString("  " + styleTitle.Render("TODO") + "  " +
-		styleCount.Render(fmt.Sprintf("%d pending · %d done", pending, done)) + "\n")
-	out.WriteString(rule + "\n")
+	header := []string{"", "  " + styleTitle.Render("TODO") + "  " +
+		styleCount.Render(fmt.Sprintf("%d pending · %d done", pending, done)), rule}
 
-	prevWasProject := false
+	var list []string
+	cursor := 0
 	for i, r := range m.rows {
-		// Blank line before each project for breathing room (skip very first)
+		// Blank line before each project for breathing room (skip very first),
+		// and another after a group of items.
 		if r.kind == kindProject && i > 0 {
-			out.WriteString("\n")
+			list = append(list, "")
+			if m.rows[i-1].kind == kindItem {
+				list = append(list, "")
+			}
 		}
-		// Extra blank line after a group of items before the next project
-		if r.kind == kindProject && i > 0 && !prevWasProject {
-			out.WriteString("\n")
+		if i == m.cursor {
+			cursor = len(list)
 		}
-		out.WriteString(m.renderRow(r, i == m.cursor, w) + "\n")
-		prevWasProject = r.kind == kindProject
+		list = append(list, m.renderRow(r, i == m.cursor, w))
 	}
 
-	out.WriteString("\n")
-
+	footer := []string{""}
 	switch m.mode {
 	case modeAddItem:
-		out.WriteString("  " + styleInput.Render("new item     ") + m.input.View() + "\n")
+		footer = append(footer, "  "+styleInput.Render("new item     ")+m.input.View())
 	case modeAddProject:
-		out.WriteString("  " + styleInput.Render("new project  ") + m.input.View() + "\n")
+		footer = append(footer, "  "+styleInput.Render("new project  ")+m.input.View())
 	case modeEdit:
 		label := "edit item    "
 		if m.editingProject {
 			label = "rename       "
 		}
-		out.WriteString("  " + styleInput.Render(label) + m.input.View() + "\n")
+		footer = append(footer, "  "+styleInput.Render(label)+m.input.View())
 	case modeMove:
-		out.WriteString(m.moveBar() + "\n")
+		footer = append(footer, m.moveBar())
+	case modeDeleteProject:
+		p := m.file.Projects[m.currentProjIdx()]
+		footer = append(footer, "  "+styleCursor.Render(fmt.Sprintf("delete %q and its %d items?", p.Name, len(p.Items)))+
+			styleFooterSep.Render("  y delete  any other key cancel"))
 	default:
-		out.WriteString(rule + "\n")
-		out.WriteString(m.footer())
+		footer = append(footer, rule, m.footer())
 	}
 
-	return out.String()
+	list = m.window(list, cursor, m.height-len(header)-len(footer))
+	return strings.Join(slices.Concat(header, list, footer), "\n")
+}
+
+// window returns the size lines of list to show, scrolling only as far as
+// needed to keep the cursor line visible.
+func (m *model) window(list []string, cursor, size int) []string {
+	size = max(size, 1)
+	if cursor < m.top {
+		m.top = cursor
+	}
+	if cursor >= m.top+size {
+		m.top = cursor - size + 1
+	}
+	m.top = max(0, min(m.top, len(list)-size))
+	return list[m.top:min(len(list), m.top+size)]
 }
 
 func (m *model) renderRow(r row, selected bool, w int) string {
@@ -572,7 +608,7 @@ func (m *model) footer() string {
 		k("m") + s(" move  ") +
 		k("A") + s(" archive done  ") +
 		k("D") + s(" delete  ") +
-		k("q") + s(" quit\n")
+		k("q") + s(" quit")
 }
 
 func (m *model) counts() (pending, done int) {
@@ -581,9 +617,10 @@ func (m *model) counts() (pending, done int) {
 			continue
 		}
 		for _, item := range proj.Items {
-			if item.State == Done {
+			switch item.State {
+			case Done:
 				done++
-			} else {
+			case Pending:
 				pending++
 			}
 		}

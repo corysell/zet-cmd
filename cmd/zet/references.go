@@ -11,7 +11,7 @@ import (
 // Use live files, including unindexed external edits. Never redirect references
 // when two different notes could have been the intended target.
 func (p *editPlan) redirect(zr repository.ZettelRepository, originals ...*model.Zettel) error {
-	notes, err := collection(zr)
+	notes, invalid, err := collection(zr)
 	if err != nil {
 		return err
 	}
@@ -41,7 +41,11 @@ func (p *editPlan) redirect(zr repository.ZettelRepository, originals ...*model.
 	if p.result.Slug == "" {
 		return fmt.Errorf("cannot redirect links to an empty slug")
 	}
-	for _, z := range notes {
+	// Files that are not valid notes may still link here.
+	for _, z := range invalid {
+		z.ParseReferences()
+	}
+	for _, z := range append(notes, invalid...) {
 		if skip[z.Path] {
 			continue
 		}
@@ -69,7 +73,7 @@ func (p *editPlan) redirect(zr repository.ZettelRepository, originals ...*model.
 }
 
 func assignIDs(zr repository.ZettelRepository) error {
-	notes, err := collection(zr)
+	notes, _, err := collection(zr)
 	if err != nil {
 		return err
 	}

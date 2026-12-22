@@ -6,9 +6,9 @@ endif
 syntax cluster TodoInline contains=TodoTag,TodoTimestamp,TodoCritical,TodoHigh,TodoLow,TodoToday,TodoEstimate
 
 " ── Line-level items ────────────────────────────────────────────────────────
-syntax match TodoDone      /^\s*✔.*$/  contains=@TodoInline
-syntax match TodoCancelled /^\s*✘.*$/  contains=@TodoInline
-syntax match TodoPending   /^\s*☐.*$/  contains=@TodoInline
+syntax match TodoDone      /^\s*\%(✔\|\[[xX]\]\).*$/  contains=@TodoInline
+syntax match TodoCancelled /^\s*\%(✘\|\[-\]\).*$/  contains=@TodoInline
+syntax match TodoPending   /^\s*\%(☐\|\[ \]\).*$/  contains=@TodoInline
 
 " Project header: any non-item line ending with a colon, optionally followed
 " by stats like "(3) 1h 30m"
@@ -18,7 +18,7 @@ syntax match TodoProject /^[^ \t☐✔✘].\{-}:\s*\%((\d[^)]*)\)\?\s*\%(\d[dhm0
 syntax match TodoArchive /^Archive:\s*$/
 
 " Indented notes / plain-text descriptions
-syntax match TodoNote /^\s\+[^ \t☐✔✘].*/  contains=@TodoInline
+syntax match TodoNote /^\s\+\%(\[[ xX-]\]\)\@![^ \t☐✔✘].*/  contains=@TodoInline
 
 " ── Inline items (order matters: specific before generic) ───────────────────
 " Timestamps like @done(2026-04-08 10:42) — matched before generic @tag

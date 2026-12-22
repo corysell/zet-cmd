@@ -5,24 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 )
-
-// Exec runs a shell command cross-platform.
-// Uses sh on Unix/macOS, cmd on Windows.
-func Exec(command string) error {
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd", "/C", command)
-	} else {
-		cmd = exec.Command("sh", "-c", command)
-	}
-	cmd.Stdout = os.Stdout
-	cmd.Stdin = os.Stdin
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
-}
 
 // Editor opens a file in the user's preferred editor.
 // Checks $EDITOR first, then falls back to nvim → vim → nano.

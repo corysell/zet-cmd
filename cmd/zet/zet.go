@@ -17,11 +17,6 @@ import (
 	"github.com/corysell/zet-cmd/pkg/fs"
 )
 
-// Search performs a full-text search across all notes.
-func Search(zr repository.ZettelRepository, query string) ([]*model.Zettel, error) {
-	return zr.Search(context.Background(), query)
-}
-
 // History returns the 50 most recently opened notes.
 func History(zr repository.ZettelRepository) ([]*model.Zettel, error) {
 	return zr.History(context.Background())
@@ -59,7 +54,7 @@ func TodoOpen(cfg *config.Config) error {
 
 // Links returns all notes that the given note links to via [[wikilinks]].
 func Links(zr repository.ZettelRepository, path string) ([]*model.Zettel, error) {
-	path, err := filepath.Abs(path)
+	path, err := notePath(zr, path)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +70,7 @@ func Links(zr repository.ZettelRepository, path string) ([]*model.Zettel, error)
 
 // Backlinks returns all notes that link to the given note.
 func Backlinks(zr repository.ZettelRepository, path string) ([]*model.Zettel, error) {
-	path, err := filepath.Abs(path)
+	path, err := notePath(zr, path)
 	if err != nil {
 		return nil, err
 	}
@@ -135,20 +130,6 @@ func brokenIn(ctx context.Context, zr repository.ZettelRepository, scope string)
 		}
 	}
 	return broken, nil
-}
-
-// Last returns the most recently opened note.
-func Last(zr repository.ZettelRepository) (*model.Zettel, error) {
-	zet := &model.Zettel{}
-	if err := zr.LastOpened(context.Background(), zet); err != nil {
-		return nil, err
-	}
-	return zet, nil
-}
-
-// InsertHistory records a note as recently opened.
-func InsertHistory(zr repository.ZettelRepository, zet *model.Zettel) error {
-	return zr.InsertHistory(context.Background(), zet)
 }
 
 // previewCmd returns the best available command to display a file in fzf's
@@ -239,11 +220,13 @@ func GitPush(zr repository.ZettelRepository) error {
 		return err
 	}
 
-	pull := exec.Command("git", "-C", dir, "pull", "--rebase", "-q")
-	pull.Stdout = os.Stdout
-	pull.Stderr = os.Stderr
-	if err := pull.Run(); err != nil {
-		return fmt.Errorf("git pull failed: %w", err)
+	config, cleanup, err := mergeConfig(dir)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := fs.GitPull(dir, config...); err != nil {
+		return err
 	}
 
 	if err := Sync(zr); err != nil {

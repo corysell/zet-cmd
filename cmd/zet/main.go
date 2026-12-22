@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,19 +27,25 @@ func main() {
 		MaxOpenConnections: 1,
 		MaxIdleConnections: 1,
 	})
-	if err := db.Connect(); err != nil {
-		log.Fatalf("zet: cannot connect to database: %v", err)
-	}
-
-	// Migrations run automatically — no manual setup required.
-	if err := migrate.Up(db.DB.DB); err != nil {
-		log.Fatalf("zet: migration failed: %v", err)
-	}
-
-	defer db.DB.Close()
 	zr := repository.NewZettelRepository(db, cfg)
-	if err := zr.Backfill(context.Background()); err != nil {
-		log.Fatalf("zet: index upgrade: %v", err)
+
+	// Commands open the notes folder just before they run, so --version,
+	// --help and shell completion never create files.
+	start := func() error {
+		if err := cfg.Create(); err != nil {
+			return err
+		}
+		if err := db.Connect(); err != nil {
+			return fmt.Errorf("cannot connect to database: %w", err)
+		}
+		// Migrations run automatically — no manual setup required.
+		if err := migrate.Up(db.DB.DB); err != nil {
+			return fmt.Errorf("migration failed: %w", err)
+		}
+		if err := zr.Backfill(context.Background()); err != nil {
+			return fmt.Errorf("index upgrade: %w", err)
+		}
+		return nil
 	}
 
 	open := func(c *cli.Context) error {
@@ -49,10 +56,14 @@ func main() {
 	}
 	app := &cli.App{
 		Name:                 "zet",
-		Version:              "0.4.1",
+		Version:              version(),
 		Usage:                "A zettelkasten for the terminal",
 		UsageText:            "zet <command> [args]",
 		EnableBashCompletion: true,
+		// The built-in help command claims "h", which belongs to history. With
+		// our own helpCommand, the --help flag has to be added here as well.
+		HideHelpCommand: true,
+		Flags:           []cli.Flag{cli.HelpFlag},
 		Commands: []*cli.Command{
 			{
 				Name:        "new",
@@ -176,7 +187,7 @@ func main() {
 				Usage:     "Move a permanent note back to fleet",
 				ArgsUsage: "[path]",
 				Description: "Reverses a promotion — moves a note from permanent/ back to fleet/\n" +
-					"keeping its existing filename.\n\n" +
+					"naming the file after its title.\n\n" +
 					"If no path is given, opens fzf to pick from permanent notes only.",
 				Action: func(c *cli.Context) error {
 					path := c.Args().First()
@@ -452,23 +463,76 @@ func main() {
 					return nil
 				},
 			},
+			mergeDriverCommand(),
+			helpCommand(),
 			{
 				Name:        "info",
 				Usage:       "Show current configuration paths",
 				Description: "Prints the root, fleet, permanent, journal and database paths zet is using.\nSet ZET_PATH to change where your notes live (defaults to ~/zet).",
 				Action: func(_ *cli.Context) error {
-					fmt.Printf("\n  \033[1mroot\033[0m       %s\n", cfg.Root)
-					fmt.Printf("  \033[1mfleet\033[0m      %s\n", cfg.FleetRoot)
-					fmt.Printf("  \033[1mpermanent\033[0m  %s\n", cfg.PermanentRoot)
-					fmt.Printf("  \033[1mjournal\033[0m    %s\n", cfg.JournalRoot)
-					fmt.Printf("  \033[1mdatabase\033[0m   %s\n\n", cfg.DatabaseURL)
+					ui.PrintField("root", cfg.Root)
+					ui.PrintField("fleet", cfg.FleetRoot)
+					ui.PrintField("permanent", cfg.PermanentRoot)
+					ui.PrintField("journal", cfg.JournalRoot)
+					ui.PrintField("database", cfg.DatabasePath)
 					return nil
 				},
 			},
 		},
 	}
 
-	if err := app.Run(os.Args); err != nil {
-		log.Fatal(err)
+	prepare(app.Commands, start)
+
+	err := app.Run(os.Args)
+	if db.DB != nil {
+		db.DB.Close()
 	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "zet: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func helpCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "help",
+		Usage:     "Show all commands, or help for one command",
+		ArgsUsage: "[command]",
+		Action: func(c *cli.Context) error {
+			if c.NArg() == 0 {
+				return cli.ShowAppHelp(c)
+			}
+			if c.App.Command(c.Args().First()) == nil {
+				return fmt.Errorf("unknown command %q", c.Args().First())
+			}
+			return cli.ShowCommandHelp(c.Lineage()[1], c.Args().First())
+		},
+	}
+}
+
+// prepare runs start before the action of every command that uses notes. It
+// also stops the CLI library from adding a "help" subcommand to each command,
+// which would swallow captures such as "zet q help wanted".
+func prepare(commands []*cli.Command, start func() error) {
+	for _, cmd := range commands {
+		cmd.HideHelpCommand = true
+		prepare(cmd.Subcommands, start)
+		if action := cmd.Action; action != nil && !slices.Contains([]string{"info", "help", mergeDriver}, cmd.Name) {
+			cmd.Action = func(c *cli.Context) error {
+				if err := start(); err != nil {
+					return err
+				}
+				return action(c)
+			}
+		}
+	}
+}
+
+// version comes from the module version or Git tag the binary was built from.
+func version() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return "dev"
+	}
+	return strings.TrimPrefix(info.Main.Version, "v")
 }

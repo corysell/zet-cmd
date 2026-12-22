@@ -120,5 +120,5 @@ Open Neovim and run `:Lazy update` to pull the latest versions.
 The `contrib/nvim/` directory provides:
 
 - **Custom `todo` filetype** — `todo.md` and `*.todo` files get special handling
-- **Todo keybindings** — `Alt+D` toggles done, `Alt+C` toggles cancelled, `Enter` adds a new item
+- **Todo keybindings** — `Alt+D` toggles done, `Alt+C` toggles cancelled, `Enter` adds a new item. Both `[ ]` and `☐` markers work
 - **Todo syntax highlighting** — markers, tags, and timestamps are color-coded

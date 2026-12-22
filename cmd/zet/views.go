@@ -219,7 +219,7 @@ func linksCommand(zr repository.ZettelRepository) *cli.Command {
 				}
 				path = z.Path
 			}
-			path, err = filepath.Abs(path)
+			path, err = notePath(zr, path)
 			if err != nil {
 				return err
 			}
@@ -242,7 +242,7 @@ func scopedBacklinks(ctx context.Context, zr repository.ZettelRepository, path, 
 	if scope == "" {
 		return Backlinks(zr, path)
 	}
-	path, err := filepath.Abs(path)
+	path, err := notePath(zr, path)
 	if err != nil {
 		return nil, err
 	}

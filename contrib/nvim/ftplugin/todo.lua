@@ -8,28 +8,55 @@ local function timestamp()
   return os.date("%Y-%m-%d %H:%M")
 end
 
--- Replace the marker glyph on the current line and return the new line.
--- Handles ☐ → ✔, ✔ → ☐ (undo done), ✘ → ☐ (undo cancelled),
--- and unmarked lines by inserting a marker after leading whitespace.
-local function set_marker(line, glyph, add_tag, remove_tags)
-  -- Strip any existing completion tags
-  for _, tag in ipairs(remove_tags) do
-    line = line:gsub("%s*" .. tag .. "%([^%)]*%)", "")
-  end
+-- Both marker styles zet reads. A line keeps the style it already uses.
+local styles = {
+  glyph   = { pending = "☐", done = "✔", cancelled = "✘" },
+  bracket = { pending = "[ ]", done = "[x]", cancelled = "[-]" },
+}
 
-  if line:match("[☐✔✘]") then
-    line = line:gsub("[☐✔✘]", glyph, 1)
-  else
-    -- No marker yet — insert one after leading whitespace
-    local indent = line:match("^(%s*)") or ""
-    local rest   = line:sub(#indent + 1)
-    line = indent .. glyph .. " " .. rest
+-- Split a line into indent, state, style and the rest of the text. The marker
+-- is compared as a whole string: Lua patterns work on bytes, so a class such as
+-- [☐✔✘] matches single bytes of a character and would corrupt the file.
+local function parse(line)
+  local indent, rest = line:match("^(%s*)(.*)$")
+  for style, markers in pairs(styles) do
+    for state, marker in pairs(markers) do
+      local head = rest:sub(1, #marker)
+      if head == marker or (marker == "[x]" and head == "[X]") then
+        local text = rest:sub(#marker + 1)
+        if text == "" or text:match("^%s") then
+          return indent, state, style, text
+        end
+      end
+    end
   end
+  return indent, nil, nil, rest
+end
 
-  if add_tag then
-    line = line .. " " .. add_tag .. "(" .. timestamp() .. ")"
+-- Style for lines that have no marker yet: the first one used in the buffer,
+-- else the brackets from zet's own template.
+local function buffer_style()
+  for _, line in ipairs(api.nvim_buf_get_lines(0, 0, -1, false)) do
+    local _, _, style = parse(line)
+    if style then
+      return style
+    end
   end
+  return "bracket"
+end
 
+-- Switch a line to the given state, or back to pending if it is already there.
+local function toggle(line, target)
+  local indent, state, style, text = parse(line)
+  if not state then
+    text = " " .. text
+  end
+  text = text:gsub("%s*@done%([^%)]*%)", ""):gsub("%s*@cancelled%([^%)]*%)", "")
+  local new = state == target and "pending" or target
+  line = indent .. styles[style or buffer_style()][new] .. text
+  if new ~= "pending" then
+    line = line .. " @" .. new .. "(" .. timestamp() .. ")"
+  end
   return line
 end
 
@@ -42,27 +69,15 @@ local function replace_line(text)
   api.nvim_buf_set_lines(0, row, row + 1, false, { text })
 end
 
--- Toggle done: ☐ → ✔ @done(ts)  |  ✔ → ☐  |  ✘ → ✔ @done(ts)
 local function toggle_done()
-  local line = current_line()
-  if line:match("✔") then
-    replace_line(set_marker(line, "☐", nil, { "@done" }))
-  else
-    replace_line(set_marker(line, "✔", "@done", { "@done", "@cancelled" }))
-  end
+  replace_line(toggle(current_line(), "done"))
 end
 
--- Toggle cancelled: ☐ → ✘ @cancelled(ts)  |  ✘ → ☐  |  ✔ → ✘ @cancelled(ts)
 local function toggle_cancelled()
-  local line = current_line()
-  if line:match("✘") then
-    replace_line(set_marker(line, "☐", nil, { "@cancelled" }))
-  else
-    replace_line(set_marker(line, "✘", "@cancelled", { "@done", "@cancelled" }))
-  end
+  replace_line(toggle(current_line(), "cancelled"))
 end
 
--- Insert a new ☐ item on the next line, inheriting indentation.
+-- Insert a new pending item on the next line, inheriting indentation and style.
 -- If the current line is a project header (ends with :) add one extra tab.
 local function new_item()
   local row  = api.nvim_win_get_cursor(0)[1] - 1
@@ -71,7 +86,8 @@ local function new_item()
   if line:match(":%s*$") then
     indent = indent .. "\t"
   end
-  local new_line = indent .. "☐ "
+  local _, _, style = parse(line)
+  local new_line = indent .. styles[style or buffer_style()].pending .. " "
   api.nvim_buf_set_lines(0, row + 1, row + 1, false, { new_line })
   api.nvim_win_set_cursor(0, { row + 2, #new_line })
   vim.cmd("startinsert!")

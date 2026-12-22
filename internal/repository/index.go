@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/corysell/zet-cmd/internal/model"
 	"github.com/gosimple/slug"
@@ -74,16 +75,22 @@ func (zr *zettelRepository) Index(ctx context.Context, notes []*model.Zettel, fu
 	}
 	for _, z := range notes {
 		z.LinkSlug = slug.Make(z.Title)
-		z.Slug, err = uniqueSlug(ctx, tx, z.LinkSlug, z.ID, nil)
+		z.Slug, err = uniqueSlug(ctx, tx, z.LinkSlug, z.ID)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `insert into zettel(id,title,slug,link_slug,content,type,path,created_at)
-  values(?,?,?,?,?,?,?,coalesce(?,strftime('%Y-%m-%dT%H:%M:%fZ'))) on conflict(id) do update set
-  title=excluded.title,slug=excluded.slug,link_slug=excluded.link_slug,content=excluded.content,type=excluded.type,path=excluded.path
-  where (title,slug,link_slug,content,type,path) is not
-  (excluded.title,excluded.slug,excluded.link_slug,excluded.content,excluded.type,excluded.path)`,
-			z.ID, z.Title, z.Slug, z.LinkSlug, z.Content, z.Type, z.Path, z.CreatedAt)
+		z.Body = model.SearchText(z.Content)
+		changed := z.UpdatedAt
+		if changed.T.IsZero() {
+			changed.T = time.Now()
+		}
+		_, err = tx.ExecContext(ctx, `insert into zettel(id,title,slug,link_slug,content,body,type,path,created_at,updated_at)
+  values(?,?,?,?,?,?,?,?,coalesce(?,strftime('%Y-%m-%dT%H:%M:%fZ')),?) on conflict(id) do update set
+  title=excluded.title,slug=excluded.slug,link_slug=excluded.link_slug,content=excluded.content,body=excluded.body,type=excluded.type,path=excluded.path,
+  updated_at=case when (content,type) is (excluded.content,excluded.type) then updated_at else ? end
+  where (title,slug,link_slug,content,body,type,path) is not
+  (excluded.title,excluded.slug,excluded.link_slug,excluded.content,excluded.body,excluded.type,excluded.path)`,
+			z.ID, z.Title, z.Slug, z.LinkSlug, z.Content, z.Body, z.Type, z.Path, z.CreatedAt, firstSeen(z, changed), changed)
 		if err != nil {
 			return err
 		}
@@ -133,6 +140,16 @@ func (zr *zettelRepository) Index(ctx context.Context, notes []*model.Zettel, fu
 		}
 	}
 	return tx.Commit()
+}
+
+// firstSeen dates a note that is new to the index. A clone or a restored
+// backup gives every file the same recent time, so prefer the modified: line,
+// refined by the file's time when both fall in the same minute.
+func firstSeen(z *model.Zettel, file model.Time) model.Time {
+	if z.ModifiedAt.IsZero() || file.T.Truncate(time.Minute).Equal(z.ModifiedAt) {
+		return file
+	}
+	return model.Time{T: z.ModifiedAt}
 }
 
 func isFile(path string) bool {

@@ -12,7 +12,6 @@ import (
 
 func TestIdentityAndRedirects(t *testing.T) {
 	zr, c := startup(t)
-	ctx := context.Background()
 	src := createZet(t, zr, "Some Source")
 	dst := createZet(t, zr, "Target")
 	ref := filepath.Join(c.FleetRoot, "legacy note.md")
@@ -39,7 +38,7 @@ func TestIdentityAndRedirects(t *testing.T) {
 	if !strings.Contains(get(t, ref), "[[updated|read this]] and [[updated]]\r\n") {
 		t.Fatal(get(t, ref))
 	}
-	check(t, zr.Reset(ctx))
+	wipe(t, zr)
 	check(t, Sync(zr))
 	got, err := Links(zr, ref)
 	check(t, err)

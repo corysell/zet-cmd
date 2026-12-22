@@ -1,23 +1,26 @@
-BINARY := zet
+BINARY := zet$(shell go env GOEXE)
 CMD    := ./cmd/zet
 
-.PHONY: build install install-win test tidy clean
+.PHONY: build install test lint tidy clean
 
 ## build: compile the binary for the current platform
 build:
 	go build -o $(BINARY) $(CMD)
 
-## install: install zet to ~/.local/bin (Linux/macOS)
-install: build
-	install -m 755 ./$(BINARY) ~/.local/bin/$(BINARY)
-
-## install-win: on Windows, copy zet.exe to a directory on your PATH
-install-win: build
-	@echo "Copy $(BINARY).exe to a directory on your PATH"
+## install: install zet to the Go bin directory (go env GOBIN, or GOPATH/bin)
+install:
+	go install $(CMD)
 
 ## test: run all tests
 test:
 	go test ./...
+
+## lint: the static checks CI runs
+lint:
+	gofmt -l .
+	go vet ./...
+	go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 ## tidy: update go.sum
 tidy:
@@ -25,4 +28,4 @@ tidy:
 
 ## clean: remove build artifacts
 clean:
-	rm -f $(BINARY) $(BINARY).exe
+	rm -f zet zet.exe
