@@ -1,0 +1,2 @@
+# Keep sources LF everywhere so gofmt gives the same answer on Windows.
+* text=auto eol=lf

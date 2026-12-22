@@ -10,12 +10,14 @@ A terminal Zettelkasten for Windows, macOS, and Linux. Capture an idea in a **fl
 
 Use Go 1.26 or later. The build uses pure Go and needs no C compiler.
 
-Install the latest `main` directly with Go:
+Install the latest version directly with Go:
 
 ```sh
 go install github.com/corysell/zet-cmd/cmd/zet@latest
 zet --version
 ```
+
+Use `@main` instead of `@latest` for unreleased changes.
 
 Or build from a clone:
 
@@ -83,7 +85,7 @@ zet backlinks
 zet brokenlinks
 ```
 
-Put flags before the query. Search uses SQLite FTS5 with Porter stemming, so `routing` matches `route`. Combine `--tag` with one scope. Tags are case-insensitive and counted once per note. `zet todo notes` finds `#todo`, which is distinct from `#todos`. Tags can include letters, numbers, underscores, hyphens, and slashes.
+Put flags before the query. Search uses SQLite FTS5 with Porter stemming, so `routing` matches `route`. Combine `--tag` with one scope. Tags are case-insensitive and counted once per note. `zet todo notes` finds `#todo`, which is distinct from `#todos`. Tags can include letters, numbers, underscores, hyphens, and slashes, with at least one letter. Issue numbers such as `#123`, six- or eight-digit colours such as `#1f2335`, and link targets such as `[Install](#install)` are not tags. Search covers the words you wrote, not file paths or the metadata lines.
 
 Link to another title with `[[ospf]]` or give it a label with `[[ospf|routing]]`. The parser skips inline code and fenced examples. If multiple titles produce the same link target, `zet brokenlinks` reports the ambiguity. Give the notes distinct titles to resolve it.
 
@@ -102,7 +104,7 @@ This changes `[[ospf|routing]]` to `[[ospf-basics|routing]]`. Editing a heading 
 
 **The default journal shares the notes Git repository.** Journal changes are committed locally when Git is configured. A later `zet push` sends those commits to the notes remote. Quick append text may also appear in your shell history. Use the editor for sensitive text.
 
-Run `zet j` to open today in your editor. Pass text to append immediately. All positional words are entry text, so `zet j yesterday` writes “yesterday” into today's file. Use flags before the text to select a different day.
+Run `zet j` to open today in your editor. If you write nothing in a new day, no entry is kept. Pass text to append immediately. All positional words are entry text, so `zet j yesterday` writes “yesterday” into today's file. Use flags before the text to select a different day.
 
 ```sh
 zet j "Played cards with the kids. #family"
@@ -196,7 +198,7 @@ tags: #networking
 <!-- zet-id: ABC123 -->
 ```
 
-Keep the ID when moving a note. Remove it from a copy intended to become a new note. Duplicate IDs stop sync and leave the previous index intact.
+Keep the ID when moving a note. Remove it from a copy intended to become a new note. Duplicate IDs stop sync and leave the previous index intact. A file that is empty or has no title is skipped with a warning, and `zet remove <path>` can delete it. ID comments inside fenced code blocks are treated as examples.
 
 For older notes, `zet sync --assign-ids` writes missing ID comments and commits the affected files when Git is enabled. Without a comment, identity depends on the filename and local index. See [moving older daily notes](#moving-older-daily-notes) for the separate journal migration.
 
@@ -221,6 +223,8 @@ git push -u origin HEAD
 
 After the upstream is set, `zet push` commits pending changes to `fleet/*.md`, `permanent/*.md`, and `todo.md`, pulls with rebase, refreshes the index, and pushes the branch. This sends all local commits, including journal entries committed by zet. Push an external journal repository separately.
 
+If two machines edit different parts of one note, `zet push` combines them and keeps the later `modified:` time. If they changed the same lines, it names the files, undoes the pull and pushes nothing. Run `git pull --rebase` yourself to resolve the conflict, then `zet push` again. While a rebase or merge is unfinished, zet still saves notes but does not commit them.
+
 If an older version tracked SQLite files, `zet push` stops. Add the ignore rule above, then untrack the local files and commit the change. Earlier copies remain in Git history.
 
 ```sh
@@ -229,7 +233,7 @@ git rm --cached --ignore-unmatch -- .zet.db .zet.db-shm .zet.db-wal .zet.db-jour
 
 ## Commands
 
-Run `zet --help` for the full list or `zet journal --help` for one command. Optional paths generally open a picker when omitted.
+Run `zet --help` for the full list or `zet journal --help` for one command. Output is plain text when piped or when `NO_COLOR` is set. Optional paths generally open a picker when omitted.
 
 | Command | Aliases | Description |
 | --- | --- | --- |
@@ -257,6 +261,14 @@ Run `zet --help` for the full list or `zet journal --help` for one command. Opti
 | `merge [src] [dst]` | `mg` | Save to merge and remove the source, or quit without saving to cancel |
 | `brokenlinks` | | Report missing and ambiguous wikilink targets |
 | `info` | | Show config paths |
+
+## Development
+
+`make test` runs the tests and `make lint` the static checks. CI runs the tests on Linux, macOS, and Windows, and the static checks once. The Neovim plugin has its own test: `nvim --clean --headless -l contrib/nvim/test.lua`.
+
+To release, push a tag such as `v0.5.0`. The version shown by `zet --version` comes from that tag, and a workflow publishes the binaries.
+
+`modernc.org/libc` must stay at the exact version listed in the `go.mod` of `modernc.org/sqlite`. Check it after updating dependencies.
 
 ## Acknowledgements
 
